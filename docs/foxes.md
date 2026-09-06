@@ -129,7 +129,7 @@ decimated trajectory — captured at uniform dimensionless-time spacing so the s
 independent of pitch — **not** a phase-averaged loop, a perspective camera, or any
 measurement of "how chaotic" the system is. Because it is fixed-scaled (never
 auto-normalized) a bigger orbit genuinely draws bigger; deep-WILD excursions that
-would run off the screen are softly bent back toward the bezel. During fast spikes,
+would run off the plot are softly bent back toward its edge. During fast spikes,
 consecutive captured points are far apart, so the trace streaks — honest motion, not
 a glitch.
 

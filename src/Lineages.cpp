@@ -42,9 +42,7 @@ constexpr float DISPLAY_HZ = 45.f;
 constexpr float SAVE_HZ = 500.f;
 constexpr float TRAIT_LIMIT = 10.f;
 
-float finiteOr(float value, float fallback = 0.f) {
-    return coalescent::isFinite(value) ? value : fallback;
-}
+using coalescent::finiteOr;
 
 float clampFloat(float value, float low, float high) {
     if (value < low)
@@ -1007,18 +1005,6 @@ constexpr float OUTPUT_2_Y = 118.2f;
 struct LineagesTreeView : widget::TransparentWidget {
     Lineages* module = nullptr;
 
-    void draw(const DrawArgs& args) override {
-        nvgBeginPath(args.vg);
-        nvgRoundedRect(args.vg, 0.f, 0.f, box.size.x, box.size.y,
-                       mm2px(1.7f));
-        nvgFillColor(args.vg, nvgRGB(0x06, 0x12, 0x10));
-        nvgFill(args.vg);
-        nvgStrokeColor(args.vg, nvgRGB(0x3b, 0x57, 0x50));
-        nvgStrokeWidth(args.vg, 1.2f);
-        nvgStroke(args.vg);
-        Widget::draw(args);
-    }
-
     void drawLayer(const DrawArgs& args, int layer) override {
         if (layer != 1)
             return;
@@ -1049,7 +1035,7 @@ struct LineagesTreeView : widget::TransparentWidget {
                 nvgBeginPath(args.vg);
                 nvgMoveTo(args.vg, left, y);
                 nvgLineTo(args.vg, right, y);
-                nvgStrokeColor(args.vg, nvgRGBA(0x79, 0xb2, 0xa4, 0x12));
+                nvgStrokeColor(args.vg, atlas::rgba(0x79, 0xb2, 0xa4, 0x12));
                 nvgStrokeWidth(args.vg, 1.f);
                 nvgStroke(args.vg);
             }
@@ -1069,7 +1055,7 @@ struct LineagesTreeView : widget::TransparentWidget {
                 nvgLineTo(args.vg, childX, parentY);
                 nvgLineTo(args.vg, parentX, parentY);
             }
-            nvgStrokeColor(args.vg, nvgRGBA(0x75, 0xb4, 0xa5, 0x56));
+            nvgStrokeColor(args.vg, atlas::rgba(0x75, 0xb4, 0xa5, 0x56));
             nvgStrokeWidth(args.vg, 1.05f);
             nvgLineCap(args.vg, NVG_ROUND);
             nvgLineJoin(args.vg, NVG_ROUND);
@@ -1109,7 +1095,7 @@ struct LineagesTreeView : widget::TransparentWidget {
                     }
                 }
             }
-            nvgStrokeColor(args.vg, nvgRGBA(0xa0, 0xe3, 0xcf, 0xd2));
+            nvgStrokeColor(args.vg, atlas::rgba(0xa0, 0xe3, 0xcf, 0xd2));
             nvgStrokeWidth(args.vg, 1.35f);
             nvgLineCap(args.vg, NVG_ROUND);
             nvgLineJoin(args.vg, NVG_ROUND);
@@ -1145,8 +1131,8 @@ struct LineagesTreeView : widget::TransparentWidget {
                     }
                     const unsigned alpha = brightPass ? 0xe0 : 0x58;
                     nvgStrokeColor(args.vg, signPass
-                        ? nvgRGBA(0xf0, 0xc5, 0x6d, alpha)
-                        : nvgRGBA(0xe1, 0x86, 0x86, alpha));
+                        ? atlas::rgba(0xf0, 0xc5, 0x6d, alpha)
+                        : atlas::rgba(0xe1, 0x86, 0x86, alpha));
                     nvgStrokeWidth(args.vg, brightPass ? 1.35f : 1.f);
                     nvgLineCap(args.vg, NVG_ROUND);
                     nvgStroke(args.vg);
@@ -1156,21 +1142,21 @@ struct LineagesTreeView : widget::TransparentWidget {
             nvgBeginPath(args.vg);
             for (int index = 0; index < frame.sampleCount; ++index)
                 nvgCircle(args.vg, nodeX(index), bottom, mm2px(0.35f));
-            nvgFillColor(args.vg, nvgRGBA(0xc4, 0xe8, 0xde, 0xa8));
+            nvgFillColor(args.vg, atlas::rgba(0xc4, 0xe8, 0xde, 0xa8));
             nvgFill(args.vg);
 
             nvgBeginPath(args.vg);
             for (int index = frame.sampleCount; index < frame.nodeCount; ++index)
                 nvgCircle(args.vg, nodeX(index), timeY(frame.nodes[index].time),
                           index == frame.root ? mm2px(0.55f) : mm2px(0.32f));
-            nvgFillColor(args.vg, nvgRGBA(0xd7, 0xec, 0xe6, 0xa8));
+            nvgFillColor(args.vg, atlas::rgba(0xd7, 0xec, 0xe6, 0xa8));
             nvgFill(args.vg);
 
             const float cursorY = timeY(frame.cursor);
             nvgBeginPath(args.vg);
             nvgMoveTo(args.vg, left, cursorY);
             nvgLineTo(args.vg, right, cursorY);
-            nvgStrokeColor(args.vg, nvgRGBA(0xeb, 0xf4, 0xef, 0xb8));
+            nvgStrokeColor(args.vg, atlas::rgba(0xeb, 0xf4, 0xef, 0xb8));
             nvgStrokeWidth(args.vg, 1.15f);
             nvgStroke(args.vg);
 
@@ -1187,9 +1173,9 @@ struct LineagesTreeView : widget::TransparentWidget {
                 if (branch >= 0)
                     nvgCircle(args.vg, nodeX(branch), cursorY, mm2px(0.62f));
             }
-            nvgFillColor(args.vg, nvgRGB(0xee, 0xf7, 0xf2));
+            nvgFillColor(args.vg, atlas::rgb(0xee, 0xf7, 0xf2));
             nvgFill(args.vg);
-            nvgStrokeColor(args.vg, nvgRGBA(0x55, 0xae, 0x9c, 0xe8));
+            nvgStrokeColor(args.vg, atlas::rgba(0x55, 0xae, 0x9c, 0xe8));
             nvgStrokeWidth(args.vg, 0.9f);
             nvgStroke(args.vg);
         }
@@ -1197,22 +1183,21 @@ struct LineagesTreeView : widget::TransparentWidget {
 
         std::shared_ptr<Font> font = APP->window->loadFont(
             asset::system("res/fonts/DejaVuSans.ttf"));
-        if (font) {
+if (font) {
             nvgFontFaceId(args.vg, font->handle);
             nvgTextLetterSpacing(args.vg, 0.f);
             nvgFontSize(args.vg, mm2px(3.2f));
-            nvgFillColor(args.vg, nvgRGBA(0xa8, 0xdb, 0xc9, 0xe8));
+            nvgFillColor(args.vg, atlas::muted());
             nvgTextAlign(args.vg, NVG_ALIGN_LEFT | NVG_ALIGN_TOP);
-            nvgText(args.vg, mm2px(2.6f), mm2px(2.1f), "LINEAGES", nullptr);
 
             nvgFontSize(args.vg, mm2px(1.8f));
-            nvgFillColor(args.vg, nvgRGBA(0x94, 0xbd, 0xb2, 0xb0));
+            nvgFillColor(args.vg, atlas::muted());
             nvgTextAlign(args.vg, NVG_ALIGN_RIGHT | NVG_ALIGN_TOP);
             nvgText(args.vg, width - mm2px(4.7f), mm2px(2.6f),
                     frame.ancestry ? "ANCESTRY" : "DESCENT", nullptr);
 
             nvgFontSize(args.vg, mm2px(1.9f));
-            nvgFillColor(args.vg, nvgRGBA(0x83, 0xa9, 0x9c, 0xa0));
+            nvgFillColor(args.vg, atlas::muted());
             nvgTextAlign(args.vg, NVG_ALIGN_RIGHT | NVG_ALIGN_BOTTOM);
             nvgText(args.vg, width - mm2px(2.4f), height - mm2px(1.5f),
                     "ancestral tree", nullptr);
@@ -1222,13 +1207,13 @@ struct LineagesTreeView : widget::TransparentWidget {
             nvgBeginPath(args.vg);
             nvgRoundedRect(args.vg, 0.8f, 0.8f, width - 1.6f, height - 1.6f,
                            mm2px(1.55f));
-            nvgStrokeColor(args.vg, nvgRGBA(0xef, 0xc6, 0x69, 0xb0));
+            nvgStrokeColor(args.vg, atlas::rgba(0xef, 0xc6, 0x69, 0xb0));
             nvgStrokeWidth(args.vg, 1.2f);
             nvgStroke(args.vg);
             nvgBeginPath(args.vg);
             nvgCircle(args.vg, width - mm2px(2.7f), mm2px(3.2f),
                       mm2px(0.58f));
-            nvgFillColor(args.vg, nvgRGB(0xef, 0xc6, 0x69));
+            nvgFillColor(args.vg, atlas::rgb(0xef, 0xc6, 0x69));
             nvgFill(args.vg);
         }
     }
@@ -1242,11 +1227,11 @@ struct LineagesLabels : widget::Widget {
             return;
         nvgFontFaceId(args.vg, font->handle);
         nvgTextLetterSpacing(args.vg, 0.f);
-        nvgFillColor(args.vg, nvgRGB(0xe6, 0xf1, 0xef));
+        nvgFillColor(args.vg, atlas::text());
         nvgTextAlign(args.vg, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
         auto label = [&](float x, float y, const char* text, float size = 1.45f) {
             nvgFontSize(args.vg, mm2px(size * 1.72f));
-            nvgText(args.vg, mm2px(x), mm2px(y), text, nullptr);
+            atlas::labelText(args.vg, mm2px(x), mm2px(y), text);
         };
 
         using namespace lineages_layout;
@@ -1275,13 +1260,15 @@ struct LineagesLabels : widget::Widget {
 struct LineagesWidget : ModuleWidget {
     LineagesWidget(Lineages* module) {
         setModule(module);
-        setPanel(createPanel(asset::plugin(pluginInstance, "res/Lineages.svg")));
+        setPanel(createPanel(asset::plugin(pluginInstance, "res/Lineages.svg"),
+                             asset::plugin(pluginInstance, "res/dark/Lineages.svg")));
+        atlas::addCaption(this, "LINEAGES");
         addPanelLabels<LineagesLabels>(this);
 
-        addChild(createWidget<ScrewSilver>(mm2px(Vec(1.f, 1.f))));
-        addChild(createWidget<ScrewSilver>(mm2px(Vec(75.28f, 1.f))));
-        addChild(createWidget<ScrewSilver>(mm2px(Vec(1.f, 122.f))));
-        addChild(createWidget<ScrewSilver>(mm2px(Vec(75.28f, 122.f))));
+        addChild(createWidget<ThemedScrew>(mm2px(Vec(1.f, 1.f))));
+        addChild(createWidget<ThemedScrew>(mm2px(Vec(75.28f, 1.f))));
+        addChild(createWidget<ThemedScrew>(mm2px(Vec(1.f, 122.f))));
+        addChild(createWidget<ThemedScrew>(mm2px(Vec(75.28f, 122.f))));
 
         LineagesTreeView* display = new LineagesTreeView();
         display->module = module;
@@ -1293,16 +1280,16 @@ struct LineagesWidget : ModuleWidget {
         const int knobs[4] = {Lineages::RATE_PARAM, Lineages::SAMPLES_PARAM,
                               Lineages::MUTATE_PARAM, Lineages::STEP_PARAM};
         for (int index = 0; index < 4; ++index)
-            addParam(createParamCentered<RoundBlackKnob>(
+            addParam(createParamCentered<atlas::Knob>(
                 mm2px(Vec(COL4[index], KNOB_Y)), module, knobs[index]));
 
         addParam(createParamCentered<CKSS>(
             mm2px(Vec(COL4[0], ACTION_Y)), module, Lineages::DIRECTION_PARAM));
         addParam(createParamCentered<CKSS>(
             mm2px(Vec(COL4[1], ACTION_Y)), module, Lineages::LOOP_PARAM));
-        addParam(createParamCentered<TL1105>(
+        addParam(createParamCentered<atlas::Button>(
             mm2px(Vec(COL4[2], ACTION_Y)), module, Lineages::NEW_PARAM));
-        addParam(createParamCentered<TL1105>(
+        addParam(createParamCentered<atlas::Button>(
             mm2px(Vec(COL4[3], ACTION_Y)), module, Lineages::RESET_PARAM));
         addChild(createLightCentered<SmallLight<YellowLight>>(
             mm2px(Vec(COL4[2] + 6.1f, ACTION_Y)), module,
@@ -1311,7 +1298,7 @@ struct LineagesWidget : ModuleWidget {
         const int inputs[4] = {Lineages::RATE_INPUT, Lineages::TIME_INPUT,
                                Lineages::NEW_INPUT, Lineages::RESET_INPUT};
         for (int index = 0; index < 4; ++index)
-            addInput(createInputCentered<PJ301MPort>(
+            addInput(createInputCentered<atlas::Port>(
                 mm2px(Vec(COL4[index], INPUT_Y)), module, inputs[index]));
 
         const int topOutputs[3] = {Lineages::TRAITS_OUTPUT,
@@ -1321,10 +1308,10 @@ struct LineagesWidget : ModuleWidget {
                                       Lineages::LINEAGES_OUTPUT,
                                       Lineages::DIVERSITY_OUTPUT};
         for (int index = 0; index < 3; ++index) {
-            addOutput(createOutputCentered<PJ301MPort>(
+            addOutput(createOutputCentered<atlas::Port>(
                 mm2px(Vec(COL3[index], OUTPUT_1_Y)), module,
                 topOutputs[index]));
-            addOutput(createOutputCentered<PJ301MPort>(
+            addOutput(createOutputCentered<atlas::Port>(
                 mm2px(Vec(COL3[index], OUTPUT_2_Y)), module,
                 bottomOutputs[index]));
         }

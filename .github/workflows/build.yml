@@ -26,12 +26,14 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install test dependencies
         run: sudo apt-get update && sudo apt-get install -y jq zstd
+      - name: Check release tag matches manifest
+        if: startsWith(github.ref, 'refs/tags/')
+        run: test "$GITHUB_REF_NAME" = "v$(jq -r .version plugin.json)"
       - name: Run stability + equivalence checks
         run: make check
 
   # Reliable, release-gating platforms: Linux x64 and macOS arm64 (native clang).
-  # mac-arm64 is the clang validation; Intel macOS is handled best-effort below
-  # because GitHub's macos-13 runners are scarce and being phased out.
+  # mac-arm64 is the gating clang validation; Intel macOS is best-effort below.
   unix:
     name: ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
@@ -117,14 +119,13 @@ jobs:
           path: dist/*.vcvplugin
           if-no-files-found: error
 
-  # Intel macOS: best-effort and NON-gating. GitHub's macos-13 runners often
-  # queue for a long time; this job must never block the release. It uses the
+  # Intel macOS: best-effort and NON-gating. It uses the
   # same native clang as mac-arm64, so it's only an extra x86_64 artifact — not
   # the clang validation (that's mac-arm64). The VCV Library build farm also
   # produces mac-x64 itself, so a missed run here is harmless.
   macos-x64:
     name: mac-x64 (best-effort)
-    runs-on: macos-13
+    runs-on: macos-15-intel
     continue-on-error: true
     timeout-minutes: 30
     steps:

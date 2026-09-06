@@ -1,14 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Islands - panel base, 16 HP (81.28 x 128.5 mm). Muted ocean green;
-     histories, title, and control labels are drawn by the widget. House style:
-     this SVG carries only the background, rails, and screw holes. -->
-<svg xmlns="http://www.w3.org/2000/svg"
-     width="81.28mm" height="128.5mm" viewBox="0 0 81.28 128.5">
-  <rect width="81.28" height="128.5" fill="#192526"/>
-  <rect y="0"     width="81.28" height="3" fill="#0e1718"/>
-  <rect y="125.5" width="81.28" height="3" fill="#0e1718"/>
-  <circle cx="3.5"   cy="3.5"   r="1.5" fill="#091011"/>
-  <circle cx="77.78" cy="3.5"   r="1.5" fill="#091011"/>
-  <circle cx="3.5"   cy="124.5" r="1.5" fill="#091011"/>
-  <circle cx="77.78" cy="124.5" r="1.5" fill="#091011"/>
+<!-- Signal Atlas: Islands, light panel. Titles and live plots are drawn in Rack. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="81.28mm" height="128.5mm" viewBox="0 0 81.28 128.5">
+  <rect width="81.28" height="128.5" fill="#f5f6f5"/>
+  <rect width="81.28" height="7.5" fill="#91c4dc"/>
+  <rect y="92" width="81.28" height="30.5" fill="#e9eceb"/>
+  <path d="M0 92H81.28 M0 122.5H81.28" fill="none" stroke="#cbd0ce" stroke-width="0.2"/>
 </svg>

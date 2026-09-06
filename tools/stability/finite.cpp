@@ -1,4 +1,5 @@
 #include "../../src/dsp/finite.hpp"
+#include "../../src/dsp/output_smoothing.hpp"
 #include "../../src/dsp/neuron_models.hpp"
 
 #include <cstdio>
@@ -124,6 +125,16 @@ int main() {
                && somaState[1] == coalescent::neuron::SomaCore::REST_Y
                && somaState[2] == coalescent::neuron::SomaCore::REST_Z,
            "Soma scalar state repair", failures);
+
+    expect(coalescent::finiteOr(positiveNaN, 3.f) == 3.f &&
+           coalescent::finiteOr(negativeInfinity) == 0.f &&
+           coalescent::finiteOr(2.f, 3.f) == 2.f,
+           "shared finite fallback", failures);
+    expect(coalescent::smoothOutput(0.f, 1.f, 0.25f, 1e-7f) == 0.25f &&
+           coalescent::smoothOutput(1e-8f, 0.f, 0.25f, 1e-7f) == 0.f &&
+           coalescent::smoothOutput(subnormal, 0.f, 0.25f, 1e-7f) == 0.f &&
+           coalescent::smoothOutput(1.f, -1.f, 0.25f, 1e-7f) == 0.5f,
+           "shared CV smoothing and tail snap", failures);
 
     if (failures)
         return 1;

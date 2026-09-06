@@ -19,6 +19,7 @@ __pycache__/
 .claude/
 
 # Internal design/build notes (not published)
+/docs/design/
 *_implementation_plan.md
 COALESCENT_unification_plan.md
 

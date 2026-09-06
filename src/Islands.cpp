@@ -271,17 +271,12 @@ struct Islands : Module {
 
         initializeState(true);
     }
-
-    static float safe(float value, float fallback = 0.f) {
-        return coalescent::isFinite(value) ? value : fallback;
-    }
-
     static float clampf(float value, float low, float high) {
         return std::max(low, std::min(value, high));
     }
 
     float inputVoltage(int id) {
-        return inputs[id].isConnected() ? safe(inputs[id].getVoltage()) : 0.f;
+        return inputs[id].isConnected() ? coalescent::finiteOr(inputs[id].getVoltage()) : 0.f;
     }
 
     float mutationFromUnit(float unit) const {
@@ -294,24 +289,24 @@ struct Islands : Module {
     coalescent::IslandsModel::Parameters readGenerationParameters() {
         coalescent::IslandsModel::Parameters result;
 
-        float sizeOct = safe(params[SIZE_PARAM].getValue(), 6.f) + inputVoltage(SIZE_INPUT);
+        float sizeOct = coalescent::finiteOr(params[SIZE_PARAM].getValue(), 6.f) + inputVoltage(SIZE_INPUT);
         sizeOct = clampf(sizeOct, SIZE_OCT_MIN, SIZE_OCT_MAX);
         result.copies = static_cast<std::uint32_t>(std::lround(std::exp2(sizeOct)));
 
-        float selection = safe(params[SELECT_PARAM].getValue())
-            + inputVoltage(SELECT_INPUT) * safe(params[SELECT_ATT_PARAM].getValue())
+        float selection = coalescent::finiteOr(params[SELECT_PARAM].getValue())
+            + inputVoltage(SELECT_INPUT) * coalescent::finiteOr(params[SELECT_ATT_PARAM].getValue())
                 * SELECT_CV_DEPTH;
         result.selection = clampf(selection,
             static_cast<float>(coalescent::IslandsModel::selectionMin()),
             static_cast<float>(coalescent::IslandsModel::selectionMax()));
 
-        float mutationUnit = safe(params[MUTATE_PARAM].getValue(), 0.35f)
-            + inputVoltage(MUTATE_INPUT) * safe(params[MUTATE_ATT_PARAM].getValue())
+        float mutationUnit = coalescent::finiteOr(params[MUTATE_PARAM].getValue(), 0.35f)
+            + inputVoltage(MUTATE_INPUT) * coalescent::finiteOr(params[MUTATE_ATT_PARAM].getValue())
                 * UNIT_CV_DEPTH;
         result.mutation = mutationFromUnit(mutationUnit);
 
-        float migration = safe(params[MIGRATE_PARAM].getValue(), 0.15f)
-            + inputVoltage(MIGRATE_INPUT) * safe(params[MIGRATE_ATT_PARAM].getValue())
+        float migration = coalescent::finiteOr(params[MIGRATE_PARAM].getValue(), 0.15f)
+            + inputVoltage(MIGRATE_INPUT) * coalescent::finiteOr(params[MIGRATE_ATT_PARAM].getValue())
                 * UNIT_CV_DEPTH;
         result.migration = clampf(migration,
             static_cast<float>(coalescent::IslandsModel::migrationMin()),
@@ -320,7 +315,7 @@ struct Islands : Module {
     }
 
     float generationRate() {
-        float octave = safe(params[GENERATIONS_PARAM].getValue(), 1.f)
+        float octave = coalescent::finiteOr(params[GENERATIONS_PARAM].getValue(), 1.f)
             + inputVoltage(GENERATIONS_INPUT);
         if (octave <= GENERATION_OCT_MIN)
             return 0.f;
@@ -752,11 +747,11 @@ struct Islands : Module {
         const bool founderInputEdge = founderInputTrigger.process(
             inputVoltage(FOUNDER_INPUT), 0.1f, 1.f);
         const bool founderButtonEdge = founderButtonTrigger.process(
-            safe(params[FOUNDER_PARAM].getValue()), 0.1f, 0.9f);
+            coalescent::finiteOr(params[FOUNDER_PARAM].getValue()), 0.1f, 0.9f);
         const bool resetInputEdge = resetInputTrigger.process(
             inputVoltage(RESET_INPUT), 0.1f, 1.f);
         const bool resetButtonEdge = resetButtonTrigger.process(
-            safe(params[RESET_PARAM].getValue()), 0.1f, 0.9f);
+            coalescent::finiteOr(params[RESET_PARAM].getValue()), 0.1f, 0.9f);
         const float rate = generationRate();
 
         if (resetInputEdge || resetButtonEdge) {
@@ -815,18 +810,7 @@ struct IslandsHistoryView : widget::TransparentWidget {
             {0x68, 0xd5, 0xc0}, {0xf0, 0xb8, 0x68},
             {0x78, 0xb8, 0xec}, {0xdf, 0x83, 0xa6}
         };
-        return nvgRGBA(color[lane][0], color[lane][1], color[lane][2], alpha);
-    }
-
-    void draw(const DrawArgs& args) override {
-        nvgBeginPath(args.vg);
-        nvgRoundedRect(args.vg, 0.f, 0.f, box.size.x, box.size.y, mm2px(1.7f));
-        nvgFillColor(args.vg, nvgRGB(0x06, 0x12, 0x13));
-        nvgFill(args.vg);
-        nvgStrokeColor(args.vg, nvgRGB(0x35, 0x56, 0x52));
-        nvgStrokeWidth(args.vg, 1.2f);
-        nvgStroke(args.vg);
-        Widget::draw(args);
+        return atlas::rgba(color[lane][0], color[lane][1], color[lane][2], alpha);
     }
 
     void drawLayer(const DrawArgs& args, int layer) override {
@@ -852,7 +836,7 @@ struct IslandsHistoryView : widget::TransparentWidget {
             nvgBeginPath(args.vg);
             nvgMoveTo(args.vg, left, y);
             nvgLineTo(args.vg, right, y);
-            nvgStrokeColor(args.vg, nvgRGBA(0xa0, 0xc4, 0xbc, guide == 1 ? 0x28 : 0x18));
+            nvgStrokeColor(args.vg, atlas::rgba(0xa0, 0xc4, 0xbc, guide == 1 ? 0x28 : 0x18));
             nvgStrokeWidth(args.vg, 1.f);
             nvgStroke(args.vg);
         }
@@ -861,7 +845,7 @@ struct IslandsHistoryView : widget::TransparentWidget {
             nvgBeginPath(args.vg);
             nvgMoveTo(args.vg, x, top);
             nvgLineTo(args.vg, x, bottom);
-            nvgStrokeColor(args.vg, nvgRGBA(0xa0, 0xc4, 0xbc, 0x12));
+            nvgStrokeColor(args.vg, atlas::rgba(0xa0, 0xc4, 0xbc, 0x12));
             nvgStrokeWidth(args.vg, 1.f);
             nvgStroke(args.vg);
         }
@@ -895,7 +879,7 @@ struct IslandsHistoryView : widget::TransparentWidget {
             if (lane == frame.nextFounder) {
                 nvgBeginPath(args.vg);
                 nvgCircle(args.vg, right, markerY, mm2px(1.45f));
-                nvgStrokeColor(args.vg, nvgRGBA(0xee, 0xf5, 0xe8, 0xc0));
+                nvgStrokeColor(args.vg, atlas::rgba(0xee, 0xf5, 0xe8, 0xc0));
                 nvgStrokeWidth(args.vg, 1.f);
                 nvgStroke(args.vg);
             }
@@ -908,16 +892,15 @@ struct IslandsHistoryView : widget::TransparentWidget {
 
         std::shared_ptr<Font> font = APP->window->loadFont(
             asset::system("res/fonts/DejaVuSans.ttf"));
-        if (font) {
+if (font) {
             nvgFontFaceId(args.vg, font->handle);
             nvgFontSize(args.vg, mm2px(3.2f));
             nvgTextLetterSpacing(args.vg, mm2px(0.45f));
-            nvgFillColor(args.vg, nvgRGBA(0xe8, 0xef, 0xdd, 0xe8));
+            nvgFillColor(args.vg, atlas::muted());
             nvgTextAlign(args.vg, NVG_ALIGN_LEFT | NVG_ALIGN_TOP);
-            nvgText(args.vg, mm2px(2.6f), mm2px(2.1f), "ISLANDS", nullptr);
             nvgTextLetterSpacing(args.vg, 0.f);
             nvgFontSize(args.vg, mm2px(2.f));
-            nvgFillColor(args.vg, nvgRGBA(0x8d, 0xb7, 0xae, 0xa8));
+            nvgFillColor(args.vg, atlas::muted());
             nvgTextAlign(args.vg, NVG_ALIGN_RIGHT | NVG_ALIGN_TOP);
             nvgText(args.vg, width - mm2px(2.5f), mm2px(2.75f),
                     "Wright-Fisher drift", nullptr);
@@ -933,11 +916,11 @@ struct IslandsLabels : widget::Widget {
             return;
         nvgFontFaceId(args.vg, font->handle);
         nvgTextLetterSpacing(args.vg, 0.f);
-        nvgFillColor(args.vg, nvgRGB(0xe6, 0xf1, 0xef));
+        nvgFillColor(args.vg, atlas::text());
         nvgTextAlign(args.vg, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
         auto label = [&](float x, float y, const char* text, float size = 1.48f) {
             nvgFontSize(args.vg, mm2px(size * 1.72f));
-            nvgText(args.vg, mm2px(x), mm2px(y), text, nullptr);
+            atlas::labelText(args.vg, mm2px(x), mm2px(y), text);
         };
         using namespace islands_layout;
         const char* knobs[5] = {"SIZE", "SELECT", "MUTATE", "MIGRATE", "GENERATIONS"};
@@ -961,13 +944,15 @@ struct IslandsLabels : widget::Widget {
 struct IslandsWidget : ModuleWidget {
     IslandsWidget(Islands* module) {
         setModule(module);
-        setPanel(createPanel(asset::plugin(pluginInstance, "res/Islands.svg")));
+        setPanel(createPanel(asset::plugin(pluginInstance, "res/Islands.svg"),
+                             asset::plugin(pluginInstance, "res/dark/Islands.svg")));
+        atlas::addCaption(this, "ISLANDS");
         addPanelLabels<IslandsLabels>(this);
 
-        addChild(createWidget<ScrewSilver>(mm2px(Vec(1.f, 1.f))));
-        addChild(createWidget<ScrewSilver>(mm2px(Vec(75.28f, 1.f))));
-        addChild(createWidget<ScrewSilver>(mm2px(Vec(1.f, 122.f))));
-        addChild(createWidget<ScrewSilver>(mm2px(Vec(75.28f, 122.f))));
+        addChild(createWidget<ThemedScrew>(mm2px(Vec(1.f, 1.f))));
+        addChild(createWidget<ThemedScrew>(mm2px(Vec(75.28f, 1.f))));
+        addChild(createWidget<ThemedScrew>(mm2px(Vec(1.f, 122.f))));
+        addChild(createWidget<ThemedScrew>(mm2px(Vec(75.28f, 122.f))));
 
         IslandsHistoryView* display = new IslandsHistoryView();
         display->module = module;
@@ -980,17 +965,17 @@ struct IslandsWidget : ModuleWidget {
                               Islands::MUTATE_PARAM, Islands::MIGRATE_PARAM,
                               Islands::GENERATIONS_PARAM};
         for (int i = 0; i < 5; ++i)
-            addParam(createParamCentered<RoundBlackKnob>(
+            addParam(createParamCentered<atlas::Knob>(
                 mm2px(Vec(KNOB_X[i], KNOB_Y)), module, knobs[i]));
-        addParam(createParamCentered<TL1105>(mm2px(Vec(KNOB_X[0], ATT_Y)),
+        addParam(createParamCentered<atlas::Button>(mm2px(Vec(KNOB_X[0], ATT_Y)),
                                              module, Islands::FOUNDER_PARAM));
-        addParam(createParamCentered<Trimpot>(mm2px(Vec(KNOB_X[1], ATT_Y)),
+        addParam(createParamCentered<atlas::Trim>(mm2px(Vec(KNOB_X[1], ATT_Y)),
                                               module, Islands::SELECT_ATT_PARAM));
-        addParam(createParamCentered<Trimpot>(mm2px(Vec(KNOB_X[2], ATT_Y)),
+        addParam(createParamCentered<atlas::Trim>(mm2px(Vec(KNOB_X[2], ATT_Y)),
                                               module, Islands::MUTATE_ATT_PARAM));
-        addParam(createParamCentered<Trimpot>(mm2px(Vec(KNOB_X[3], ATT_Y)),
+        addParam(createParamCentered<atlas::Trim>(mm2px(Vec(KNOB_X[3], ATT_Y)),
                                               module, Islands::MIGRATE_ATT_PARAM));
-        addParam(createParamCentered<TL1105>(mm2px(Vec(KNOB_X[4], ATT_Y)),
+        addParam(createParamCentered<atlas::Button>(mm2px(Vec(KNOB_X[4], ATT_Y)),
                                              module, Islands::RESET_PARAM));
 
         const int inputIds[8] = {Islands::SIZE_INPUT, Islands::SELECT_INPUT,
@@ -998,7 +983,7 @@ struct IslandsWidget : ModuleWidget {
                                  Islands::GENERATIONS_INPUT, Islands::STEP_INPUT,
                                  Islands::FOUNDER_INPUT, Islands::RESET_INPUT};
         for (int i = 0; i < 8; ++i)
-            addInput(createInputCentered<PJ301MPort>(
+            addInput(createInputCentered<atlas::Port>(
                 mm2px(Vec(INPUT_X[i], INPUT_Y)), module, inputIds[i]));
 
         const int topOutputs[5] = {Islands::I1_OUTPUT, Islands::I2_OUTPUT,
@@ -1008,9 +993,9 @@ struct IslandsWidget : ModuleWidget {
                                       Islands::FIX_B_OUTPUT, Islands::LOSS_OUTPUT,
                                       Islands::SWEEP_OUTPUT};
         for (int i = 0; i < 5; ++i) {
-            addOutput(createOutputCentered<PJ301MPort>(
+            addOutput(createOutputCentered<atlas::Port>(
                 mm2px(Vec(KNOB_X[i], OUTPUT_1_Y)), module, topOutputs[i]));
-            addOutput(createOutputCentered<PJ301MPort>(
+            addOutput(createOutputCentered<atlas::Port>(
                 mm2px(Vec(KNOB_X[i], OUTPUT_2_Y)), module, bottomOutputs[i]));
         }
     }

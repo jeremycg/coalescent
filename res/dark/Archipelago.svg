@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Signal Atlas: Archipelago, dark panel. Titles and live plots are drawn in Rack. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="91.44mm" height="128.5mm" viewBox="0 0 91.44 128.5">
+  <rect width="91.44" height="128.5" fill="#222426"/>
+  <rect width="91.44" height="7.5" fill="#b0ce86"/>
+  <rect y="93" width="91.44" height="29.5" fill="#1c1e20"/>
+  <path d="M0 93H91.44 M0 122.5H91.44" fill="none" stroke="#3c4042" stroke-width="0.2"/>
+</svg>

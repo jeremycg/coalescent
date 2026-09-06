@@ -12,7 +12,69 @@ static void require(bool condition, const char* message) {
     }
 }
 
+static void testDemandCapture(int period) {
+    coalescent::CompletedPath<256> continuous, scheduled;
+    continuous.setMarkerAges(0.f, 3000.f);
+    scheduled.setMarkerAges(0.f, 3000.f);
+    continuous.push(0.f, 1.f, -1.f, 1.f);
+    scheduled.push(0.f, 1.f, -1.f, 1.f);
+    const int interval = 500;
+    int clock = interval;
+    int commits = 0, captured = 0;
+    for (int i = 0; i <= 20 * period; ++i) {
+        const int phase = i % period;
+        const float angle = 6.283185307f * phase / period;
+        const float x = phase == period / 2 ? 10.f : std::sin(angle);
+        const float y = std::cos(angle);
+        const float marker = phase == period - 1 ? -1.f : 1.f;
+        continuous.push(x, y, marker, 1.f);
+        clock = std::min(interval, clock + 1);
+        if (scheduled.push(x, y, marker, 1.f, clock >= interval, false,
+                           static_cast<float>(interval))) {
+            ++commits;
+            clock = 0;
+            require(scheduled.pathSize() == continuous.pathSize(),
+                    "selected cycle changed resolution");
+            for (int j = 0; j < scheduled.pathSize(); ++j) {
+                require(scheduled.path()[j].x == continuous.path()[j].x &&
+                        scheduled.path()[j].y == continuous.path()[j].y,
+                        "selected cycle differs from full-rate capture");
+            }
+            float peak = 0.f;
+            for (int j = 0; j < scheduled.pathSize(); ++j)
+                peak = std::max(peak, scheduled.path()[j].x);
+            require(peak == 10.f, "scheduled capture lost a one-sample tail");
+        }
+        captured += scheduled.isCapturing() ? 1 : 0;
+    }
+    if (period < interval) {
+        require(commits >= 3 && commits <= 4, "fast-cycle publication cadence");
+        require(captured < 20 * period / 3, "throttled capture still builds most cycles");
+    } else {
+        require(commits == 20, "long cycles lost alternate publications");
+        require(captured >= 20 * period, "long-cycle capture was interrupted");
+    }
+    // Discontinuity while throttled keeps the old guide but aborts any work.
+    const float oldX = scheduled.path()[0].x;
+    scheduled.push(100.f, 100.f, -1.f, 1.f, false, true, interval);
+    require(!scheduled.isCapturing() && scheduled.hasPath() &&
+            scheduled.path()[0].x == oldX, "reset while throttled lost its grace period");
+    scheduled.push(100.f, 100.f, 1.f, 1.f, false, false, interval);
+    require(!scheduled.isCapturing(), "throttled reset started partial capture");
+    scheduled.push(100.f, 100.f, 1.f, 4000.f, false, false, interval);
+    require(!scheduled.hasPath(), "idle capture failed to expire a stale path");
+    // Readiness mid-cycle cannot start a partial path.
+    scheduled.push(0.f, 0.f, 1.f, 1.f, true, false, interval);
+    require(!scheduled.isCapturing(), "readiness started a mid-cycle path");
+    scheduled.push(0.f, 0.f, -1.f, 1.f, true, false, interval);
+    scheduled.push(0.f, 0.f, 1.f, 1.f, true, false, interval);
+    require(scheduled.isCapturing() && !scheduled.hasPath(),
+            "capture failed to re-arm at a real marker after expiry");
+}
+
 int main() {
+    testDemandCapture(100);
+    testDemandCapture(1000);
     constexpr float PI = 3.14159265358979323846f;
 
     // A densely and irregularly sampled closed orbit should become a stable,
@@ -112,6 +174,30 @@ int main() {
     head = coalescent::sampleCompletedPath(line, 2, false, 0.75f, identity, identity);
     require(std::fabs(head.x - 5.f) < 1e-5f, "open-path return sampling is wrong");
 
-    std::puts("completed_path: ok");
+    coalescent::CompletedPathMetric<16> metric;
+    Point polygon[5] = {Point(0.f, 0.f), Point(0.f, 0.f), Point(3.f, 1.f),
+                        Point(4.f, -2.f), Point(0.f, 0.f)};
+    for (int size = 0; size <= 5; ++size) {
+        for (bool closed : {false, true}) {
+            for (float scale : {0.f, 0.5f, 3.f}) {
+                auto mapX = [scale](float x) { return x * scale + 12.f; };
+                auto mapY = [](float y) { return 20.f - y * 2.f; };
+                metric.rebuild(polygon, size, closed, mapX, mapY);
+                for (int i = -100; i <= 200; ++i) {
+                    const float lap = i / 100.f;
+                    const Point expected = coalescent::sampleCompletedPath(
+                        polygon, size, closed, lap, mapX, mapY);
+                    const Point actual = metric.sample(polygon, lap);
+                    require(std::fabs(expected.x - actual.x) < 1e-5f &&
+                            std::fabs(expected.y - actual.y) < 1e-5f,
+                            "cached metric differs after path/mapping change");
+                }
+            }
+        }
+    }
+    metric.rebuild(line, 2, false, identity, identity);
+    require(std::fabs(metric.sample(line, 0.5f).x - 10.f) < 1e-5f,
+            "cached open path misses the tail endpoint");
+    std::puts("completed_path: capture + cached metric ok");
     return 0;
 }

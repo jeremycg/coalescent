@@ -125,12 +125,28 @@ the SYNC input.
 
 ## CPU
 
-The integrator is the cost: per voice, Axon runs `oversample × K` RK4 substeps
+The integrator sets the high-pitch cost: per voice, Axon runs `oversample × K` RK4 substeps
 per audio sample, where `K` (2…64) rises with requested pitch. So the worst case
 scales as **voices × oversample × substeps** — at 16 voices, ×8 anti-aliasing,
 and the speed ceiling, that is `16 × 8 × 64 = 8192` steps/sample. That is the
 bounded ceiling, not the normal case (at moderate pitch `K` sits near its floor
 of 2), but it means a large polyphonic patch at ×8 is genuinely heavy.
+
+Guide capture observes markers at the oversampled state rate, even off screen,
+but skips building fast cycles between display updates. Each selected cycle is
+captured at full resolution from one accepted crossing to the next; there is no
+within-cycle decimation. The previous cycle's duration determines whether to
+keep capturing continuously, so slow orbits do not lose alternate updates.
+Readiness never starts a partial cycle: after a rate change a new guide may
+wait for another complete orbit. Stale-path expiry and discontinuities are still
+observed while capture is idle.
+
+At default pitch and 16 voices / ×4, the same-executable capture benchmark
+measured about 10.2% of one core with continuous capture versus 8.5% with
+scheduled capture on the development i5-9600K at 48 kHz (roughly 17% less total
+processing time). These diagnostics exclude GUI drawing and vary with the host
+and compiler; slow cycles intentionally save little or no capture work.
+The UI separately caches arc lengths until its adopted path or display size changes.
 
 | Voices | Anti-aliasing | Cost |
 | --- | --- | --- |
@@ -211,9 +227,9 @@ save one; isolate the fast voices specifically.
   params persist. Deliberate.
 - **DC.** OUT is DC-blocked (the limit-cycle mean ≠ 0). W is intentionally not
   blocked — it's a slow correlated CV.
-- **SR changes** need no handler: the only SR-derived cached state (the DC-blocker
-  cutoff) is refreshed when the sample rate changes; everything else recomputes
-  per sample.
+- **SR changes** are detected in processing: cached DC-blocker coefficients and
+  display scheduling are refreshed when the sample rate or oversampling changes.
+  The model's bounded integration schedule is recomputed from the current rate.
 
 `tools/stability/axon.cpp` exercises the shared SDK-free production core: it
 measures the dimensionless period to set `RATE_CAL`, sweeps CURRENT × EPS × SHAPE

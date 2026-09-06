@@ -270,18 +270,6 @@ namespace bpl {
 struct OrbitView : widget::TransparentWidget {
     Bunnies* module = nullptr;
 
-    // Dark "screen" + bezel (house style — the SVG is just panel + rails + screws).
-    void draw(const DrawArgs& args) override {
-        nvgBeginPath(args.vg);
-        nvgRoundedRect(args.vg, 0, 0, box.size.x, box.size.y, mm2px(2.f));
-        nvgFillColor(args.vg, nvgRGB(0x12, 0x0a, 0x0e));
-        nvgFill(args.vg);
-        nvgStrokeColor(args.vg, nvgRGB(0x4d, 0x2b, 0x38));
-        nvgStrokeWidth(args.vg, 1.2f);
-        nvgStroke(args.vg);
-        Widget::draw(args);
-    }
-
     void drawBunny(NVGcontext* vg, float px, float py, float r, NVGcolor col) {
         nvgFillColor(vg, col);
         nvgBeginPath(vg); nvgEllipse(vg, px, py, r * 0.9f, r * 0.7f); nvgFill(vg);          // body
@@ -303,7 +291,7 @@ struct OrbitView : widget::TransparentWidget {
 
         // origin marker (the fixed point)
         nvgBeginPath(args.vg); nvgCircle(args.vg, ctr.x, ctr.y, 1.5f);
-        nvgFillColor(args.vg, nvgRGBA(0xff, 0x8a, 0x9a, 0x60)); nvgFill(args.vg);
+        nvgFillColor(args.vg, atlas::rgba(0xff, 0x8a, 0x9a, 0x60)); nvgFill(args.vg);
 
         // the averaged orbit loop (closed, phase-ordered)
         nvgLineCap(args.vg, NVG_ROUND); nvgLineJoin(args.vg, NVG_ROUND);
@@ -312,7 +300,7 @@ struct OrbitView : widget::TransparentWidget {
             Vec p = P(lp.pt[i % LOOP_N][0], lp.pt[i % LOOP_N][1]);
             if (i == 0) nvgMoveTo(args.vg, p.x, p.y); else nvgLineTo(args.vg, p.x, p.y);
         }
-        nvgStrokeColor(args.vg, nvgRGBA(0xff, 0x6b, 0x8a, 0xc0));
+        nvgStrokeColor(args.vg, atlas::rgba(0xff, 0x6b, 0x8a, 0xc0));
         nvgStrokeWidth(args.vg, 1.4f); nvgStroke(args.vg);
 
         // Bunny ambling round the loop: sweep by PHASE at a constant slow pace
@@ -323,20 +311,15 @@ struct OrbitView : widget::TransparentWidget {
         float fr = f - std::floor(f);
         Vec a0 = P(lp.pt[i0][0], lp.pt[i0][1]), a1 = P(lp.pt[i1][0], lp.pt[i1][1]);
         Vec bp = a0.plus(a1.minus(a0).mult(fr));
-        drawBunny(args.vg, bp.x, bp.y, 4.5f, nvgRGB(0xff, 0xd0, 0xda));
+        drawBunny(args.vg, bp.x, bp.y, 4.5f, atlas::rgb(0xff, 0xd0, 0xda));
 
-        // Title (top-left) + axis hint (bottom-right), DejaVuSans, coral accent.
+        // Plot status.
         std::shared_ptr<Font> font = APP->window->loadFont(asset::system("res/fonts/DejaVuSans.ttf"));
-        if (font) {
+if (font) {
             nvgFontFaceId(args.vg, font->handle);
-            nvgFontSize(args.vg, mm2px(3.2f));
-            nvgTextLetterSpacing(args.vg, mm2px(0.5f));
-            nvgFillColor(args.vg, nvgRGBA(0xff, 0xb0, 0xc0, 0xcc));
-            nvgTextAlign(args.vg, NVG_ALIGN_LEFT | NVG_ALIGN_TOP);
-            nvgText(args.vg, mm2px(2.6f), mm2px(2.2f), "BUNNIES", NULL);
             nvgTextLetterSpacing(args.vg, 0.f);
             nvgFontSize(args.vg, mm2px(2.2f));
-            nvgFillColor(args.vg, nvgRGBA(0xd0, 0x80, 0x90, 0xaa));
+            nvgFillColor(args.vg, atlas::muted());
             nvgTextAlign(args.vg, NVG_ALIGN_RIGHT | NVG_ALIGN_BOTTOM);
             nvgText(args.vg, box.size.x - mm2px(2.4f), box.size.y - mm2px(1.8f), "prey–pred", NULL);
         }
@@ -346,14 +329,14 @@ struct OrbitView : widget::TransparentWidget {
 // Control labels (nanosvg ignores <text>, so labels live here on the panel).
 struct BunniesLabels : widget::Widget {
     void draw(const DrawArgs& args) override {
-        std::shared_ptr<Font> font = APP->window->loadFont(asset::system("res/fonts/Nunito-Bold.ttf"));
+        std::shared_ptr<Font> font = atlas::labelFont();
         if (!font) return;
         nvgFontFaceId(args.vg, font->handle);
-        nvgFillColor(args.vg, nvgRGB(0xe6, 0xe6, 0xf2));   // near-white, ~13:1 (house legibility spec)
+        nvgFillColor(args.vg, atlas::text());   // Theme-aware label contrast.
         nvgTextAlign(args.vg, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
         auto label = [&](float xmm, float ymm, const char* s, float sz = 1.9f) {
             nvgFontSize(args.vg, mm2px(sz * 1.72f));       // Nunito Bold, sized up for legibility
-            nvgText(args.vg, mm2px(xmm), mm2px(ymm), s, nullptr);
+            atlas::labelText(args.vg, mm2px(xmm), mm2px(ymm), s);
         };
         using namespace bpl;
         const char* kl[3] = {"RATE", "BALANCE", "WILD"};
@@ -370,12 +353,14 @@ struct BunniesWidget : ModuleWidget {
 
     BunniesWidget(Bunnies* module) {
         setModule(module);
-        setPanel(createPanel(asset::plugin(pluginInstance, "res/Bunnies.svg")));
+        setPanel(createPanel(asset::plugin(pluginInstance, "res/Bunnies.svg"),
+                             asset::plugin(pluginInstance, "res/dark/Bunnies.svg")));
+        atlas::addCaption(this, "BUNNIES");
         addPanelLabels<BunniesLabels>(this);
-        addChild(createWidget<ScrewSilver>(mm2px(Vec(1.0f, 1.0f))));
-        addChild(createWidget<ScrewSilver>(mm2px(Vec(54.96f, 1.0f))));
-        addChild(createWidget<ScrewSilver>(mm2px(Vec(1.0f, 122.0f))));
-        addChild(createWidget<ScrewSilver>(mm2px(Vec(54.96f, 122.0f))));
+        addChild(createWidget<ThemedScrew>(mm2px(Vec(1.0f, 1.0f))));
+        addChild(createWidget<ThemedScrew>(mm2px(Vec(54.96f, 1.0f))));
+        addChild(createWidget<ThemedScrew>(mm2px(Vec(1.0f, 122.0f))));
+        addChild(createWidget<ThemedScrew>(mm2px(Vec(54.96f, 122.0f))));
 
         OrbitView* ov = new OrbitView();
         ov->module = module;
@@ -384,20 +369,20 @@ struct BunniesWidget : ModuleWidget {
         addChild(ov);
 
         using namespace bpl;
-        addParam(createParamCentered<RoundBlackKnob>(mm2px(Vec(KNOB_X[0], KNOB_Y)), module, Bunnies::RATE_PARAM));
-        addParam(createParamCentered<RoundBlackKnob>(mm2px(Vec(KNOB_X[1], KNOB_Y)), module, Bunnies::BALANCE_PARAM));
-        addParam(createParamCentered<RoundBlackKnob>(mm2px(Vec(KNOB_X[2], KNOB_Y)), module, Bunnies::WILD_PARAM));
+        addParam(createParamCentered<atlas::Knob>(mm2px(Vec(KNOB_X[0], KNOB_Y)), module, Bunnies::RATE_PARAM));
+        addParam(createParamCentered<atlas::Knob>(mm2px(Vec(KNOB_X[1], KNOB_Y)), module, Bunnies::BALANCE_PARAM));
+        addParam(createParamCentered<atlas::Knob>(mm2px(Vec(KNOB_X[2], KNOB_Y)), module, Bunnies::WILD_PARAM));
         addParam(createParamCentered<CKSS>(mm2px(Vec(MODE_X, KNOB_Y)), module, Bunnies::MODE_PARAM));
-        addParam(createParamCentered<Trimpot>(mm2px(Vec(KNOB_X[1], ATT_Y)), module, Bunnies::BALANCE_ATT_PARAM));
-        addParam(createParamCentered<Trimpot>(mm2px(Vec(KNOB_X[2], ATT_Y)), module, Bunnies::WILD_ATT_PARAM));
+        addParam(createParamCentered<atlas::Trim>(mm2px(Vec(KNOB_X[1], ATT_Y)), module, Bunnies::BALANCE_ATT_PARAM));
+        addParam(createParamCentered<atlas::Trim>(mm2px(Vec(KNOB_X[2], ATT_Y)), module, Bunnies::WILD_ATT_PARAM));
 
         const int inId[4] = {Bunnies::VOCT_INPUT, Bunnies::BALANCE_INPUT, Bunnies::WILD_INPUT, Bunnies::KICK_INPUT};
         for (int i = 0; i < 4; ++i)
-            addInput(createInputCentered<PJ301MPort>(mm2px(Vec(IN_X[i], IN_Y)), module, inId[i]));
-        addOutput(createOutputCentered<PJ301MPort>(mm2px(Vec(OUT_X[0], OUT_Y)), module, Bunnies::PREY_OUTPUT));
-        addOutput(createOutputCentered<PJ301MPort>(mm2px(Vec(OUT_X[1], OUT_Y)), module, Bunnies::PRED_OUTPUT));
-        addOutput(createOutputCentered<PJ301MPort>(mm2px(Vec(OUT_X[0], POP_Y)), module, Bunnies::PREY_POP_OUTPUT));
-        addOutput(createOutputCentered<PJ301MPort>(mm2px(Vec(OUT_X[1], POP_Y)), module, Bunnies::PRED_POP_OUTPUT));
+            addInput(createInputCentered<atlas::Port>(mm2px(Vec(IN_X[i], IN_Y)), module, inId[i]));
+        addOutput(createOutputCentered<atlas::Port>(mm2px(Vec(OUT_X[0], OUT_Y)), module, Bunnies::PREY_OUTPUT));
+        addOutput(createOutputCentered<atlas::Port>(mm2px(Vec(OUT_X[1], OUT_Y)), module, Bunnies::PRED_OUTPUT));
+        addOutput(createOutputCentered<atlas::Port>(mm2px(Vec(OUT_X[0], POP_Y)), module, Bunnies::PREY_POP_OUTPUT));
+        addOutput(createOutputCentered<atlas::Port>(mm2px(Vec(OUT_X[1], POP_Y)), module, Bunnies::PRED_POP_OUTPUT));
     }
 
 };

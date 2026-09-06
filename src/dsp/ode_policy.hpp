@@ -32,10 +32,6 @@ inline bool finiteFloat(float value) {
     return isFinite(value);
 }
 
-inline float finiteOr(float value, float fallback) {
-    return finiteFloat(value) ? value : fallback;
-}
-
 // Generic form for Rack SIMD and other vector types. Callers provide the
 // platform's finite predicate and lane-wise selector so this header stays
 // SDK-free and non-finite lanes can fall back independently.

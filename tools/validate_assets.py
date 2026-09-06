@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import tarfile
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -96,6 +97,26 @@ def validate_manifest():
         require(f"p->addModel(model{slug});" in plugin_cpp, f"{slug}: not registered in plugin.cpp")
         require(f"extern Model* model{slug};" in plugin_hpp, f"{slug}: not declared in plugin.hpp")
     return len(modules)
+
+
+def validate_panels():
+    manifest = json.loads((ROOT / "plugin.json").read_text(encoding="utf-8"))
+    for module in manifest["modules"]:
+        slug = module["slug"]
+        hp = MODULES[("Coalescent", slug)][0]
+        for directory in (ROOT / "res", ROOT / "res/dark"):
+            path = directory / f"{slug}.svg"
+            panel = ET.parse(path).getroot()
+            require(panel.tag == "{http://www.w3.org/2000/svg}svg", f"{path}: not an SVG")
+            require(abs(float(panel.attrib["width"].removesuffix("mm")) - hp * 5.08) < 1e-5,
+                    f"{path}: incorrect HP width")
+            require(panel.attrib["height"] == "128.5mm", f"{path}: incorrect panel height")
+            viewbox = [float(value) for value in panel.attrib["viewBox"].split()]
+            require(len(viewbox) == 4 and viewbox[:2] == [0., 0.]
+                    and abs(viewbox[2] - hp * 5.08) < 1e-5 and viewbox[3] == 128.5,
+                    f"{path}: incorrect viewBox")
+    for name in ("Knob", "Trim", "Port", "Button", "Button-down"):
+        ET.parse(ROOT / "res/atlas" / f"{name}.svg")
 
 
 def validate_markdown():
@@ -238,6 +259,7 @@ def validate_patch(path, generated):
 def main():
     try:
         module_count = validate_manifest()
+        validate_panels()
         markdown_files, link_count = validate_markdown()
         generated = sorted((ROOT / "patches").glob("*.vcv"))
         community = sorted((ROOT / "patches/community").glob("*.vcv"))
@@ -252,12 +274,12 @@ def main():
             modules, cables = validate_patch(path, generated=False)
             total_modules += modules
             total_cables += cables
-    except (OSError, ValidationError, ValueError) as exc:
+    except (OSError, ValidationError, ValueError, KeyError, ET.ParseError) as exc:
         print(f"asset validation failed: {exc}", file=sys.stderr)
         return 1
 
     print(
-        f"asset validation: PASS ({module_count} manifest modules, "
+        f"asset validation: PASS ({module_count} manifest modules/paired panels, "
         f"{markdown_files} Markdown files/{link_count} local links, "
         f"{len(generated)} generated + {len(community)} community patches, "
         f"{total_modules} patch modules/{total_cables} cables)"

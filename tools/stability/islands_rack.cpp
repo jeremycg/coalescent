@@ -14,6 +14,7 @@ using namespace rack;
 Plugin* pluginInstance = nullptr;
 
 #include "../../src/Islands.cpp"
+#include "rack_lifecycle_checks.hpp"
 
 namespace {
 
@@ -267,6 +268,7 @@ void testSeedsResetInitializeAndFiniteOutputs() {
 
 int main() {
     rack::random::init();
+    coalescent_test::checkLiveSampleRates<Islands>("Islands");
     testExactRoundTripAndNextGeneration();
     testTransientPulsesDoNotRoundTrip();
     testSeedsResetInitializeAndFiniteOutputs();

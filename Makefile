@@ -47,6 +47,7 @@ check:
 	python3 tools/check_patch_reproducibility.py
 	python3 tools/check_shared_core_usage.py
 	$(CHECK_CXX) tools/completed_path_test.cpp -o /tmp/coalescent_check_path && /tmp/coalescent_check_path
+	$(CHECK_CXX) -pthread tools/display_snapshot_test.cpp -o /tmp/coalescent_check_snapshot && /tmp/coalescent_check_snapshot
 	$(CHECK_CXX) -std=c++11 tools/stability/finite.cpp -o /tmp/coalescent_check_finite && /tmp/coalescent_check_finite
 	$(CHECK_CXX) -std=c++11 -O3 -ffinite-math-only tools/stability/finite.cpp -o /tmp/coalescent_check_finite_math && /tmp/coalescent_check_finite_math
 	$(CHECK_CXX) -std=c++11 -O3 -ffast-math tools/stability/finite.cpp -o /tmp/coalescent_check_finite_fast && /tmp/coalescent_check_finite_fast
@@ -73,11 +74,27 @@ check-simd:
 RACK_CHECK_CXX ?= $(CXX)
 # Rack 2.6.6's rack.hpp includes <plugin.hpp>; keep src quote-only so that angle
 # include cannot resolve to this plugin's own src/plugin.hpp.
-RACK_CHECK_FLAGS ?= -std=c++17 -O2 -funsafe-math-optimizations -I$(RACK_DIR)/include -I$(RACK_DIR)/dep/include -iquote src
+RACK_CHECK_FLAGS ?= -std=c++17 -O2 -pthread -funsafe-math-optimizations -I$(RACK_DIR)/include -I$(RACK_DIR)/dep/include -iquote src
 RACK_CHECK_LDFLAGS ?= -L$(RACK_DIR) -Wl,-rpath,$(abspath $(RACK_DIR)) -Wl,--allow-shlib-undefined -lRack
 RACK_CHECK_LIBRARY_PATH = $(abspath $(RACK_DIR))$(if $(RACK_RUNTIME_LIBRARY_PATH),:$(RACK_RUNTIME_LIBRARY_PATH))
 
 ifeq ($(shell uname -s),Linux)
+.PHONY: render-panels
+# Developer-only real-widget captures. Requires a working OpenGL display and a
+# full Rack installation for fonts. Does not modify Rack's installed user data.
+RACK_SYSTEM_DIR ?= $(HOME)/RackApp/Rack2Pro
+PANEL_OUTPUT_DIR ?= /tmp/coalescent-panels
+PANEL_GALLERY ?=
+FUNDAMENTAL_DIR ?= $(RACK_SYSTEM_DIR)/user-wsl/plugins-lin-x64/Fundamental
+render-panels: all
+	$(RACK_CHECK_CXX) $(RACK_CHECK_FLAGS) -Wall -Wextra -Werror -Wno-unused-parameter tools/render_panels.cpp $(RACK_CHECK_LDFLAGS) -ldl -l:libGL.so.1 -o /tmp/coalescent_render_panels
+	env LD_LIBRARY_PATH="$(RACK_CHECK_LIBRARY_PATH)$${LD_LIBRARY_PATH:+:$${LD_LIBRARY_PATH}}" /tmp/coalescent_render_panels "$(CURDIR)" "$(RACK_SYSTEM_DIR)" "$(PANEL_OUTPUT_DIR)" $(if $(PANEL_GALLERY),"$(PANEL_GALLERY)" "$(FUNDAMENTAL_DIR)")
+
+.PHONY: bench-neuron-paths
+bench-neuron-paths:
+	$(RACK_CHECK_CXX) $(RACK_CHECK_FLAGS) -O3 -march=nehalem tools/perf_neuron_paths.cpp $(RACK_CHECK_LDFLAGS) -o /tmp/coalescent_bench_paths
+	env LD_LIBRARY_PATH="$(RACK_CHECK_LIBRARY_PATH)$${LD_LIBRARY_PATH:+:$${LD_LIBRARY_PATH}}" /tmp/coalescent_bench_paths
+
 check-rack:
 	$(RACK_CHECK_CXX) $(RACK_CHECK_FLAGS) tools/stability/finches_rack.cpp $(RACK_CHECK_LDFLAGS) -o /tmp/coalescent_check_finches_rack
 	$(RACK_CHECK_CXX) $(RACK_CHECK_FLAGS) tools/stability/islands_rack.cpp $(RACK_CHECK_LDFLAGS) -o /tmp/coalescent_check_islands_rack

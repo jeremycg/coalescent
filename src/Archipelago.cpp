@@ -1,6 +1,7 @@
 #include "plugin.hpp"
 #include "dsp/archipelago_field.hpp"
 #include "dsp/display_snapshot.hpp"
+#include "dsp/output_smoothing.hpp"
 #include "dsp/finite.hpp"
 
 #include <algorithm>
@@ -527,11 +528,8 @@ struct Archipelago : Module {
         }
 
         for (int i = 0; i < SMOOTH_LEN; ++i) {
-            const float delta = target[i] - smooth[i];
-            if (std::fabs(delta) <= OUTPUT_SNAP_EPSILON)
-                smooth[i] = target[i];
-            else
-                smooth[i] += delta * outputAlpha;
+            smooth[i] = coalescent::smoothOutput(
+                smooth[i], target[i], outputAlpha, OUTPUT_SNAP_EPSILON);
         }
 
         outputs[TRAIT_OUTPUT].setChannels(HABITATS);
@@ -578,19 +576,8 @@ struct ArchipelagoFieldView : widget::TransparentWidget {
             {0xdc, 0x8e, 0x87}, {0xca, 0x82, 0xa3}
         };
         habitat = clamp(habitat, 0, Archipelago::HABITATS - 1);
-        return nvgRGBA(colors[habitat][0], colors[habitat][1],
+        return atlas::rgba(colors[habitat][0], colors[habitat][1],
                        colors[habitat][2], alpha);
-    }
-
-    void draw(const DrawArgs& args) override {
-        nvgBeginPath(args.vg);
-        nvgRoundedRect(args.vg, 0.f, 0.f, box.size.x, box.size.y, mm2px(1.7f));
-        nvgFillColor(args.vg, nvgRGB(0x06, 0x12, 0x14));
-        nvgFill(args.vg);
-        nvgStrokeColor(args.vg, nvgRGB(0x35, 0x54, 0x53));
-        nvgStrokeWidth(args.vg, 1.2f);
-        nvgStroke(args.vg);
-        Widget::draw(args);
     }
 
     void drawLayer(const DrawArgs& args, int layer) override {
@@ -642,10 +629,10 @@ struct ArchipelagoFieldView : widget::TransparentWidget {
                 nvgBeginPath(args.vg);
                 nvgRect(args.vg, x, top, habitatWidth, plotHeight);
                 if (colonize >= extinct)
-                    nvgFillColor(args.vg, nvgRGBA(
+                    nvgFillColor(args.vg, atlas::rgba(
                         0x72, 0xe0, 0xa5, static_cast<unsigned>(colonize * 0x48)));
                 else
-                    nvgFillColor(args.vg, nvgRGBA(
+                    nvgFillColor(args.vg, atlas::rgba(
                         0xf0, 0x78, 0x72, static_cast<unsigned>(extinct * 0x58)));
                 nvgFill(args.vg);
             }
@@ -659,14 +646,14 @@ struct ArchipelagoFieldView : widget::TransparentWidget {
                 nvgLineTo(args.vg, cx + mm2px(0.8f), cy + mm2px(0.8f));
                 nvgMoveTo(args.vg, cx + mm2px(0.8f), cy - mm2px(0.8f));
                 nvgLineTo(args.vg, cx - mm2px(0.8f), cy + mm2px(0.8f));
-                nvgStrokeColor(args.vg, nvgRGBA(0xd9, 0xe3, 0xde, 0x38));
+                nvgStrokeColor(args.vg, atlas::rgba(0xd9, 0xe3, 0xde, 0x38));
                 nvgStrokeWidth(args.vg, 1.f);
                 nvgStroke(args.vg);
 
                 nvgBeginPath(args.vg);
                 nvgCircle(args.vg, cx, yForTrait(frame.trait[habitat]),
                           mm2px(0.48f));
-                nvgStrokeColor(args.vg, nvgRGBA(0xee, 0xf5, 0xec, 0x58));
+                nvgStrokeColor(args.vg, atlas::rgba(0xee, 0xf5, 0xec, 0x58));
                 nvgStrokeWidth(args.vg, 1.f);
                 nvgStroke(args.vg);
             }
@@ -679,7 +666,7 @@ struct ArchipelagoFieldView : widget::TransparentWidget {
             if (habitat == 0) nvgMoveTo(args.vg, x, y);
             else              nvgLineTo(args.vg, x, y);
         }
-        nvgStrokeColor(args.vg, nvgRGBA(0xf0, 0xc5, 0x67, 0x82));
+        nvgStrokeColor(args.vg, atlas::rgba(0xf0, 0xc5, 0x67, 0x82));
         nvgStrokeWidth(args.vg, 0.9f);
         nvgStroke(args.vg);
         for (int habitat = 0; habitat < Archipelago::HABITATS; ++habitat) {
@@ -696,7 +683,7 @@ struct ArchipelagoFieldView : widget::TransparentWidget {
             nvgLineTo(args.vg, x - mm2px(0.7f), baseY);
             nvgLineTo(args.vg, x + mm2px(0.7f), baseY);
             nvgClosePath(args.vg);
-            nvgFillColor(args.vg, nvgRGBA(0xf0, 0xc5, 0x67, 0x98));
+            nvgFillColor(args.vg, atlas::rgba(0xf0, 0xc5, 0x67, 0x98));
             nvgFill(args.vg);
         }
 
@@ -713,13 +700,13 @@ struct ArchipelagoFieldView : widget::TransparentWidget {
                 nvgBeginPath(args.vg);
                 nvgMoveTo(args.vg, x, y);
                 nvgLineTo(args.vg, nextX, nextY);
-                nvgStrokeColor(args.vg, nvgRGBA(0xee, 0xf5, 0xec, 0xc8));
+                nvgStrokeColor(args.vg, atlas::rgba(0xee, 0xf5, 0xec, 0xc8));
                 nvgStrokeWidth(args.vg, 1.4f);
                 nvgStroke(args.vg);
             }
             nvgBeginPath(args.vg);
             nvgCircle(args.vg, x, y, mm2px(0.55f));
-            nvgFillColor(args.vg, nvgRGBA(0xf1, 0xf7, 0xf2, 0xe8));
+            nvgFillColor(args.vg, atlas::rgba(0xf1, 0xf7, 0xf2, 0xe8));
             nvgFill(args.vg);
         }
 
@@ -727,7 +714,7 @@ struct ArchipelagoFieldView : widget::TransparentWidget {
         nvgBeginPath(args.vg);
         nvgMoveTo(args.vg, barrierX, top);
         nvgLineTo(args.vg, barrierX, bottom);
-        nvgStrokeColor(args.vg, nvgRGBA(
+        nvgStrokeColor(args.vg, atlas::rgba(
             0xf0, 0x8b, 0x73,
             static_cast<unsigned>(0x24 + clamp(frame.barrier, 0.f, 1.f) * 0xc0)));
         nvgStrokeWidth(args.vg, 1.f + 3.f * clamp(frame.barrier, 0.f, 1.f));
@@ -741,7 +728,7 @@ struct ArchipelagoFieldView : widget::TransparentWidget {
             nvgMoveTo(args.vg, firstX, bottom - 0.5f);
             nvgBezierTo(args.vg, firstX, wrapY, lastX, wrapY,
                         lastX, bottom - 0.5f);
-            nvgStrokeColor(args.vg, nvgRGBA(0x78, 0xca, 0xd5, 0x80));
+            nvgStrokeColor(args.vg, atlas::rgba(0x78, 0xca, 0xd5, 0x80));
             nvgStrokeWidth(args.vg, 1.1f);
             nvgStroke(args.vg);
         }
@@ -749,16 +736,15 @@ struct ArchipelagoFieldView : widget::TransparentWidget {
 
         std::shared_ptr<Font> font = APP->window->loadFont(
             asset::system("res/fonts/DejaVuSans.ttf"));
-        if (font) {
+if (font) {
             nvgFontFaceId(args.vg, font->handle);
             nvgFontSize(args.vg, mm2px(3.0f));
             nvgTextLetterSpacing(args.vg, mm2px(0.38f));
-            nvgFillColor(args.vg, nvgRGBA(0xe9, 0xf1, 0xe9, 0xe8));
+            nvgFillColor(args.vg, atlas::muted());
             nvgTextAlign(args.vg, NVG_ALIGN_LEFT | NVG_ALIGN_TOP);
-            nvgText(args.vg, mm2px(2.6f), mm2px(2.1f), "ARCHIPELAGO", nullptr);
             nvgTextLetterSpacing(args.vg, 0.f);
             nvgFontSize(args.vg, mm2px(1.9f));
-            nvgFillColor(args.vg, nvgRGBA(0x98, 0xbe, 0xb5, 0xb0));
+            nvgFillColor(args.vg, atlas::muted());
             nvgTextAlign(args.vg, NVG_ALIGN_RIGHT | NVG_ALIGN_TOP);
             nvgText(args.vg, width - mm2px(2.5f), mm2px(2.6f),
                     frame.ring ? "RING" : "ROW", nullptr);
@@ -774,11 +760,11 @@ struct ArchipelagoLabels : widget::Widget {
             return;
         nvgFontFaceId(args.vg, font->handle);
         nvgTextLetterSpacing(args.vg, 0.f);
-        nvgFillColor(args.vg, nvgRGB(0xe7, 0xf1, 0xed));
+        nvgFillColor(args.vg, atlas::text());
         nvgTextAlign(args.vg, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
         auto label = [&](float x, float y, const char* text, float size = 1.3f) {
             nvgFontSize(args.vg, mm2px(size * 1.72f));
-            nvgText(args.vg, mm2px(x), mm2px(y), text, nullptr);
+            atlas::labelText(args.vg, mm2px(x), mm2px(y), text);
         };
         using namespace archipelago_layout;
         const char* knobs[7] = {
@@ -807,13 +793,15 @@ struct ArchipelagoLabels : widget::Widget {
 struct ArchipelagoWidget : ModuleWidget {
     ArchipelagoWidget(Archipelago* module) {
         setModule(module);
-        setPanel(createPanel(asset::plugin(pluginInstance, "res/Archipelago.svg")));
+        setPanel(createPanel(asset::plugin(pluginInstance, "res/Archipelago.svg"),
+                             asset::plugin(pluginInstance, "res/dark/Archipelago.svg")));
+        atlas::addCaption(this, "ARCHIPELAGO");
         addPanelLabels<ArchipelagoLabels>(this);
 
-        addChild(createWidget<ScrewSilver>(mm2px(Vec(1.f, 1.f))));
-        addChild(createWidget<ScrewSilver>(mm2px(Vec(85.44f, 1.f))));
-        addChild(createWidget<ScrewSilver>(mm2px(Vec(1.f, 122.f))));
-        addChild(createWidget<ScrewSilver>(mm2px(Vec(85.44f, 122.f))));
+        addChild(createWidget<ThemedScrew>(mm2px(Vec(1.f, 1.f))));
+        addChild(createWidget<ThemedScrew>(mm2px(Vec(85.44f, 1.f))));
+        addChild(createWidget<ThemedScrew>(mm2px(Vec(1.f, 122.f))));
+        addChild(createWidget<ThemedScrew>(mm2px(Vec(85.44f, 122.f))));
 
         ArchipelagoFieldView* display = new ArchipelagoFieldView;
         display->module = module;
@@ -829,9 +817,9 @@ struct ArchipelagoWidget : ModuleWidget {
             Archipelago::CLIMATE_PARAM
         };
         for (int i = 0; i < 7; ++i)
-            addParam(createParamCentered<RoundBlackKnob>(
+            addParam(createParamCentered<atlas::Knob>(
                 mm2px(Vec(KNOB_X[i], KNOB_Y)), module, knobs[i]));
-        addParam(createParamCentered<TL1105>(
+        addParam(createParamCentered<atlas::Button>(
             mm2px(Vec(KNOB_X[0], AUX_Y)), module, Archipelago::RESET_PARAM));
         const int attenuverters[5] = {
             Archipelago::SELECT_ATT_PARAM, Archipelago::MUTATE_ATT_PARAM,
@@ -839,7 +827,7 @@ struct ArchipelagoWidget : ModuleWidget {
             Archipelago::BARRIER_ATT_PARAM
         };
         for (int i = 0; i < 5; ++i)
-            addParam(createParamCentered<Trimpot>(
+            addParam(createParamCentered<atlas::Trim>(
                 mm2px(Vec(KNOB_X[i + 1], AUX_Y)), module, attenuverters[i]));
         addParam(createParamCentered<CKSS>(
             mm2px(Vec(KNOB_X[6], AUX_Y)), module, Archipelago::TOPOLOGY_PARAM));
@@ -851,7 +839,7 @@ struct ArchipelagoWidget : ModuleWidget {
             Archipelago::CLIMATE_INPUT, Archipelago::RESET_INPUT
         };
         for (int i = 0; i < 8; ++i)
-            addInput(createInputCentered<PJ301MPort>(
+            addInput(createInputCentered<atlas::Port>(
                 mm2px(Vec(INPUT_X[i], INPUT_Y)), module, inputs[i]));
 
         const int outputs[5] = {
@@ -860,11 +848,11 @@ struct ArchipelagoWidget : ModuleWidget {
             Archipelago::FLUX_OUTPUT
         };
         for (int i = 0; i < 5; ++i)
-            addOutput(createOutputCentered<PJ301MPort>(
+            addOutput(createOutputCentered<atlas::Port>(
                 mm2px(Vec(OUTPUT_X[i], OUTPUT_Y)), module, outputs[i]));
-        addOutput(createOutputCentered<PJ301MPort>(
+        addOutput(createOutputCentered<atlas::Port>(
             mm2px(Vec(EVENT_X[0], EVENT_Y)), module, Archipelago::COLONIZE_OUTPUT));
-        addOutput(createOutputCentered<PJ301MPort>(
+        addOutput(createOutputCentered<atlas::Port>(
             mm2px(Vec(EVENT_X[1], EVENT_Y)), module, Archipelago::EXTINCT_OUTPUT));
     }
 };

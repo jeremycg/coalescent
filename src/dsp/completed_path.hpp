@@ -216,8 +216,12 @@ public:
     // independent of sample rate, oversampling and pitch. A discontinuity (hard
     // sync or numerical backstop) aborts only the path under construction; the
     // last valid display path remains available.
+    // A positive captureInterval (in model time) avoids building fast cycles
+    // while publication is throttled. Long cycles keep capturing continuously.
+    // This is a start decision only: an in-flight path always keeps every sample.
     bool push(float x, float y, float marker, float ageDelta,
-              bool allowCommit = true, bool discontinuity = false) {
+              bool allowCommit = true, bool discontinuity = false,
+              float captureInterval = 0.f) {
         const Point current{x, y};
         ageDelta = std::max(ageDelta, 0.f);
 
@@ -234,7 +238,7 @@ public:
         }
 
         markerAge += ageDelta;
-        const bool reversal = isReversal(current);
+        const bool reversal = capturing && isReversal(current);
         const bool upward = previousMarker <= 0.f && marker > 0.f;
         if (upward) {
             const float denominator = marker - previousMarker;
@@ -258,7 +262,12 @@ public:
                 } else if (crossingAge > maxMarkerAge) {
                     expireLatest();
                 }
-                begin(crossing, current, fraction);
+                if (captureInterval <= 0.f || crossingAge >= captureInterval ||
+                    (allowCommit && !committed)) {
+                    begin(crossing, current, fraction);
+                } else {
+                    capturing = false;
+                }
                 markerAge = (1.f - fraction) * ageDelta;
                 beforePrevious = previous;
                 previous = current;
@@ -297,6 +306,10 @@ public:
         return valid;
     }
 
+    bool isCapturing() const {
+        return capturing;
+    }
+
     bool isClosed() const {
         return closed;
     }
@@ -308,7 +321,9 @@ public:
 template <typename Point, typename MapX, typename MapY>
 Point sampleCompletedPath(const Point* points, int count, bool closed, float lap,
                           MapX mapX, MapY mapY) {
-    if (count <= 1)
+    if (count <= 0)
+        return Point{};
+    if (count == 1)
         return points[0];
     const int segments = closed ? count : count - 1;
     float total = 0.f;
@@ -341,5 +356,54 @@ Point sampleCompletedPath(const Point* points, int count, bool closed, float lap
     }
     return points[count - 1];
 }
+
+// UI-owned metric for an immutable adopted path. Rebuild when either the path
+// or its screen mapping changes; sampling needs no distance calculations.
+template <int CAPACITY>
+class CompletedPathMetric {
+    float cumulative[CAPACITY + 1] = {};
+    float lengths[CAPACITY] = {};
+    int count = 0;
+    int segments = 0;
+    bool closed = false;
+
+public:
+    template <typename Point, typename MapX, typename MapY>
+    void rebuild(const Point* points, int size, bool isClosed, MapX mapX, MapY mapY) {
+        count = std::max(0, std::min(size, CAPACITY));
+        closed = isClosed;
+        segments = count > 1 ? (closed ? count : count - 1) : 0;
+        cumulative[0] = 0.f;
+        for (int i = 0; i < segments; ++i) {
+            const int j = (i + 1) % count;
+            lengths[i] = std::hypot(mapX(points[j].x) - mapX(points[i].x),
+                                    mapY(points[j].y) - mapY(points[i].y));
+            cumulative[i + 1] = cumulative[i] + lengths[i];
+        }
+    }
+
+    template <typename Point>
+    Point sample(const Point* points, float lap) const {
+        if (count == 0)
+            return Point{};
+        const float total = cumulative[segments];
+        if (!(total > 1e-6f))
+            return points[0];
+        lap -= std::floor(lap);
+        const float direction = closed ? lap
+            : (lap < 0.5f ? lap * 2.f : (1.f - lap) * 2.f);
+        const float target = direction * total;
+        const float* end = cumulative + segments + 1;
+        const float* found = std::lower_bound(cumulative + 1, end, target);
+        const int i = std::min(segments - 1, static_cast<int>(found - cumulative) - 1);
+        const int j = (i + 1) % count;
+        const float fraction = lengths[i] > 1e-6f
+            ? std::max(0.f, std::min((target - cumulative[i]) / lengths[i], 1.f)) : 0.f;
+        Point result = points[i];
+        result.x += (points[j].x - points[i].x) * fraction;
+        result.y += (points[j].y - points[i].y) * fraction;
+        return result;
+    }
+};
 
 } // namespace coalescent

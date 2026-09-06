@@ -88,7 +88,7 @@ struct Axon : Module {
     dsp::Decimator<2, 8, simd::float_4> decim2_4[GROUPS];
     dsp::Decimator<4, 8, simd::float_4> decim4_4[GROUPS];
     dsp::Decimator<8, 8, simd::float_4> decim8_4[GROUPS];
-    int   oversampleMode = 2;         // 0=off, 1=×2, 2=×4, 3=×8
+    std::atomic<int> oversampleMode{2}; // 0=off, 1=×2, 2=×4, 3=×8
     int   channels = 1;               // active voice count
     float lastFs = 0.f;               // detects SR change to refresh coefficients
     int   lastOs = 0;                 // detects oversample change to refresh coefficients
@@ -193,9 +193,10 @@ struct Axon : Module {
         // Save the actual factor (1/2/4/8) — immune to menu reordering. Keep the
         // legacy index key too so a 2.0.3 patch opened in 2.0.2 lands close.
         static const int factors[4] = {1, 2, 4, 8};
+        const int mode = oversampleMode.load(std::memory_order_relaxed);
         json_object_set_new(root, "osFactor",
-                            json_integer(factors[clamp(oversampleMode, 0, 3)]));
-        json_object_set_new(root, "oversample", json_integer(oversampleMode));
+                            json_integer(factors[clamp(mode, 0, 3)]));
+        json_object_set_new(root, "oversample", json_integer(mode));
         return root;
     }
 
@@ -219,7 +220,8 @@ struct Axon : Module {
 
     void process(const ProcessArgs& args) override {
         const float fs = args.sampleRate;
-        const int os = oversampleMode == 0 ? 1 : (oversampleMode == 1 ? 2 : (oversampleMode == 2 ? 4 : 8));
+        const int mode = oversampleMode.load(std::memory_order_relaxed);
+        const int os = mode == 0 ? 1 : (mode == 1 ? 2 : (mode == 2 ? 4 : 8));
 
         // SR/oversample-derived coefficients, recomputed only when fs or the
         // oversample factor changes. The DC-blocker runs in the oversampled
@@ -378,14 +380,15 @@ struct Axon : Module {
                 dcBlock4[g].process(s[0] + antiDenorm);
                 osBuf[o] = 5.f * coalescent::fastTanh(dcBlock4[g].highpass() * OUT_GAIN);
 
-                // Sample the guide at the actual oversampled state rate. This is
-                // separate from the fading trail and resolves the narrow spike at
-                // high pitch without publishing partial paths to the UI.
+                // Observe every marker, but build only selected complete cycles
+                // at the oversampled rate. Slow cycles remain continuous; fast
+                // ones wait for the publication budget before starting a new guide.
                 for (int l = 0; l < 4 && base + l < channels; ++l) {
                     const int c = base + l;
                     const bool committed = orbitPath[c].push(
                         s[0][l], s[1][l], s[0][l], subTau[l],
-                        orbitCommitClock[c] >= dispPeriod, orbitResetBits & (1 << l));
+                        orbitCommitClock[c] >= dispPeriod, orbitResetBits & (1 << l),
+                        subTau[l] * static_cast<float>(os * dispPeriod));
                     if (committed)
                         orbitCommitClock[c] = 0;
                 }
@@ -453,6 +456,8 @@ struct PhaseDisplay : Widget {
     long long playLap[Axon::MAX_POLY] = {};
     bool playValid[Axon::MAX_POLY] = {};
     bool playClosed[Axon::MAX_POLY] = {};
+    coalescent::CompletedPathMetric<ORBIT_N> playMetric[Axon::MAX_POLY];
+    math::Vec playSize[Axon::MAX_POLY] = {};
 
     // Plot ranges for v (x axis) and w (y axis). Sized with margin around the
     // orbit envelope (v∈[-2.0,2.0], w∈[-0.6,2.3] across the oscillating param
@@ -460,23 +465,11 @@ struct PhaseDisplay : Widget {
     static constexpr float VMIN = -2.9f, VMAX = 2.9f;
     static constexpr float WMIN = -1.1f, WMAX = 2.7f;
 
-    // Voice → hue (0..1) within a band centred on Axon's cyan accent (~0.554).
+    // Voice hues span green-cyan to blue-cyan, matching the panel accent.
     static float voiceHue(int v, int nv) {
-        const float center = 0.554f, halfBand = 0.072f;
+        const float center = 0.51f, halfBand = 0.035f;
         if (nv <= 1) return center;
         return center - halfBand + 2.f * halfBand * v / (nv - 1);
-    }
-
-    void draw(const DrawArgs& args) override {
-        // Screen background + bezel (base, non-illuminated layer).
-        nvgBeginPath(args.vg);
-        nvgRoundedRect(args.vg, 0, 0, box.size.x, box.size.y, mm2px(2.f));
-        nvgFillColor(args.vg, nvgRGB(0x07, 0x07, 0x12));
-        nvgFill(args.vg);
-        nvgStrokeColor(args.vg, nvgRGB(0x2b, 0x2b, 0x4d));
-        nvgStrokeWidth(args.vg, 1.2f);
-        nvgStroke(args.vg);
-        Widget::draw(args);
     }
 
     void drawLayer(const DrawArgs& args, int layer) override {
@@ -499,6 +492,7 @@ struct PhaseDisplay : Widget {
             const long long currentLap = (long long) lapStart;
             const float lapFraction = (float) (playCycles - lapStart);
             for (int v = 0; v < nv; ++v) {
+                bool rebuildMetric = playSize[v].x != box.size.x || playSize[v].y != box.size.y;
                 if (!fr.orbitValid[v]) {
                     playValid[v] = false;
                 } else if (!playValid[v] || playLap[v] != currentLap) {
@@ -507,6 +501,11 @@ struct PhaseDisplay : Widget {
                     playClosed[v] = fr.orbitClosed[v];
                     playValid[v] = true;
                     playLap[v] = currentLap;
+                    rebuildMetric = true;
+                }
+                if (playValid[v] && rebuildMetric) {
+                    playMetric[v].rebuild(playOrbit[v], playCount[v], playClosed[v], X, Y);
+                    playSize[v] = box.size;
                 }
             }
 
@@ -518,7 +517,7 @@ struct PhaseDisplay : Widget {
                 float px = X(v), py = Y(w);
                 if (i == 0) nvgMoveTo(args.vg, px, py); else nvgLineTo(args.vg, px, py);
             }
-            nvgStrokeColor(args.vg, nvgRGBA(0x40, 0x70, 0x90, 0x55));
+            nvgStrokeColor(args.vg, atlas::rgba(0x40, 0x70, 0x90, 0x55));
             nvgStrokeWidth(args.vg, 1.f);
             nvgStroke(args.vg);
 
@@ -530,7 +529,7 @@ struct PhaseDisplay : Widget {
                 nvgMoveTo(args.vg, X(VMIN), Y(w0));
                 nvgLineTo(args.vg, X(VMAX), Y(w1));
             }
-            nvgStrokeColor(args.vg, nvgRGBA(0x90, 0x50, 0x70, 0x55));
+            nvgStrokeColor(args.vg, atlas::rgba(0x90, 0x50, 0x70, 0x55));
             nvgStrokeWidth(args.vg, 1.f);
             nvgStroke(args.vg);
 
@@ -565,7 +564,7 @@ struct PhaseDisplay : Widget {
                         if (playClosed[v])
                             nvgLineTo(args.vg, X(orbit[0].x), Y(orbit[0].y));
                         const int guideAlpha = clamp(64 - (nv - 1) * 2, 32, 64);
-                        nvgStrokeColor(args.vg, nvgHSLA(hue, 0.85f, 0.62f, guideAlpha));
+                        nvgStrokeColor(args.vg, atlas::hsla(hue, 0.85f, 0.62f, guideAlpha));
                         nvgStrokeWidth(args.vg, 1.f);
                         nvgStroke(args.vg);
                         nvgStrokeWidth(args.vg, 1.6f);
@@ -574,7 +573,7 @@ struct PhaseDisplay : Widget {
                     int curBand = -1;
                     auto strokeBand = [&](int band) {   // apply the band's alpha and flush
                         float alpha = (band + 0.5f) / TRAIL_BANDS;   // older = dimmer
-                        nvgStrokeColor(args.vg, nvgHSLA(hue, 0.85f, 0.62f, (int)(alpha * trailA)));
+                        nvgStrokeColor(args.vg, atlas::hsla(hue, 0.85f, 0.62f, (int)(alpha * trailA)));
                         nvgStroke(args.vg);
                     };
                     for (int k = 1; k < TRAIL; k++) {
@@ -590,23 +589,19 @@ struct PhaseDisplay : Widget {
                         nvgLineTo(args.vg, X(dv[i1]), Y(dw[i1]));
                     }
                     if (curBand >= 0) strokeBand(curBand);
-                    // Slow play head over the latest completed real orbit. Arc length is
-                    // evaluated from this immutable display snapshot, so the dot moves
-                    // steadily without feeding UI timing back into the audio thread.
+                    // The UI-owned metric is cached for the complete visual lap.
                     float hx, hy;
                     if (playValid[v]) {
-                        const int orbitCount = playCount[v];
-                        const Axon::OrbitPoint head = coalescent::sampleCompletedPath(
-                            orbit, orbitCount, playClosed[v], lapFraction, X, Y);
+                        const Axon::OrbitPoint head = playMetric[v].sample(orbit, lapFraction);
                         hx = X(head.x); hy = Y(head.y);
                     } else {
                         const int newest = (idx + TRAIL - 1) % TRAIL;
                         hx = X(dv[newest]); hy = Y(dw[newest]);
                     }
                     nvgBeginPath(args.vg); nvgCircle(args.vg, hx, hy, 4.f);
-                    nvgFillColor(args.vg, nvgHSLA(hue, 0.85f, 0.72f, 0x55)); nvgFill(args.vg);
+                    nvgFillColor(args.vg, atlas::hsla(hue, 0.85f, 0.72f, 0x55)); nvgFill(args.vg);
                     nvgBeginPath(args.vg); nvgCircle(args.vg, hx, hy, 2.f);
-                    nvgFillColor(args.vg, nvgHSLA(hue, 0.55f, 0.88f, 0xff)); nvgFill(args.vg);
+                    nvgFillColor(args.vg, atlas::hsla(hue, 0.55f, 0.88f, 0xff)); nvgFill(args.vg);
                 }
             } else {
                 // Browser preview: a static demo orbit.
@@ -616,20 +611,15 @@ struct PhaseDisplay : Widget {
                     float px = X(1.4f * std::cos(th)), py = Y(0.4f + 0.7f * std::sin(th));
                     if (i == 0) nvgMoveTo(args.vg, px, py); else nvgLineTo(args.vg, px, py);
                 }
-                nvgStrokeColor(args.vg, nvgRGBA(0x55, 0xc8, 0xff, 0x99));
+                nvgStrokeColor(args.vg, atlas::rgba(0x55, 0xc8, 0xff, 0x99));
                 nvgStrokeWidth(args.vg, 1.6f);
                 nvgStroke(args.vg);
             }
 
-            // Screen title.
+            // Plot status.
             std::shared_ptr<Font> font = APP->window->loadFont(asset::system("res/fonts/DejaVuSans.ttf"));
-            if (font) {
+if (font) {
                 nvgFontFaceId(args.vg, font->handle);
-                nvgFontSize(args.vg, mm2px(3.2f));
-                nvgTextLetterSpacing(args.vg, mm2px(0.5f));
-                nvgFillColor(args.vg, nvgRGBA(0x9a, 0xb0, 0xff, 0xcc));
-                nvgTextAlign(args.vg, NVG_ALIGN_LEFT | NVG_ALIGN_TOP);
-                nvgText(args.vg, mm2px(2.6f), mm2px(2.2f), "AXON", NULL);
                 nvgTextLetterSpacing(args.vg, 0.f);
 
                 // Voice-count badge when polyphonic.
@@ -637,13 +627,13 @@ struct PhaseDisplay : Widget {
                     char buf[16];
                     snprintf(buf, sizeof(buf), "%dv", nv);
                     nvgFontSize(args.vg, mm2px(2.2f));
-                    nvgFillColor(args.vg, nvgRGBA(0x60, 0x80, 0xb0, 0xcc));
+                    nvgFillColor(args.vg, atlas::muted());
                     nvgTextAlign(args.vg, NVG_ALIGN_RIGHT | NVG_ALIGN_TOP);
                     nvgText(args.vg, box.size.x - mm2px(2.4f), mm2px(2.2f), buf, NULL);
                 }
 
                 nvgFontSize(args.vg, mm2px(2.2f));
-                nvgFillColor(args.vg, nvgRGBA(0x60, 0x80, 0xb0, 0xaa));
+                nvgFillColor(args.vg, atlas::muted());
                 nvgTextAlign(args.vg, NVG_ALIGN_RIGHT | NVG_ALIGN_BOTTOM);
                 nvgText(args.vg, box.size.x - mm2px(2.4f), box.size.y - mm2px(1.8f), "v–w", NULL);
             }
@@ -660,20 +650,20 @@ struct PhaseDisplay : Widget {
 struct AxonLabels : widget::Widget {
 
     void draw(const DrawArgs& args) override {
-        std::shared_ptr<Font> font = APP->window->loadFont(asset::system("res/fonts/Nunito-Bold.ttf"));
+        std::shared_ptr<Font> font = atlas::labelFont();
         if (!font) return;
 
         nvgSave(args.vg);
         nvgFontFaceId(args.vg, font->handle);
         nvgTextAlign(args.vg, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
 
-        const NVGcolor dim    = nvgRGB(0xe6, 0xe6, 0xf2);  // near-white for low-vision legibility (~13:1)
-        const NVGcolor outclr = nvgRGB(0xf4, 0xf4, 0xfe);
+        const NVGcolor dim    = atlas::text();  // Theme-aware label contrast.
+        const NVGcolor outclr = atlas::text();
 
         auto lbl = [&](float x, float y, float sz, NVGcolor col, const char* s) {
             nvgFontSize(args.vg, mm2px(sz * 1.72f));   // Nunito Bold, sized up for legibility
             nvgFillColor(args.vg, col);
-            nvgText(args.vg, mm2px(x), mm2px(y), s, nullptr);
+            atlas::labelText(args.vg, mm2px(x), mm2px(y), s);
         };
 
         // Knob row labels (knobs at y=54)
@@ -702,13 +692,15 @@ struct AxonWidget : ModuleWidget {
 
     AxonWidget(Axon* module) {
         setModule(module);
-        setPanel(createPanel(asset::plugin(pluginInstance, "res/Axon.svg")));
+        setPanel(createPanel(asset::plugin(pluginInstance, "res/Axon.svg"),
+                             asset::plugin(pluginInstance, "res/dark/Axon.svg")));
+        atlas::addCaption(this, "AXON");
         addPanelLabels<AxonLabels>(this);
 
-        addChild(createWidget<ScrewSilver>(mm2px(Vec(1.0f,   1.0f))));
-        addChild(createWidget<ScrewSilver>(mm2px(Vec(54.96f, 1.0f))));
-        addChild(createWidget<ScrewSilver>(mm2px(Vec(1.0f,   122.0f))));
-        addChild(createWidget<ScrewSilver>(mm2px(Vec(54.96f, 122.0f))));
+        addChild(createWidget<ThemedScrew>(mm2px(Vec(1.0f,   1.0f))));
+        addChild(createWidget<ThemedScrew>(mm2px(Vec(54.96f, 1.0f))));
+        addChild(createWidget<ThemedScrew>(mm2px(Vec(1.0f,   122.0f))));
+        addChild(createWidget<ThemedScrew>(mm2px(Vec(54.96f, 122.0f))));
 
         // Phase-portrait scope across the top.
         PhaseDisplay* disp = new PhaseDisplay();
@@ -718,32 +710,34 @@ struct AxonWidget : ModuleWidget {
         addChild(disp);
 
         // Knob row (y=54): PITCH | CURRENT | EPS | SHAPE
-        addParam(createParamCentered<RoundBlackKnob>(mm2px(Vec( 7.5f,   54.f)), module, Axon::PITCH_PARAM));
-        addParam(createParamCentered<RoundBlackKnob>(mm2px(Vec(22.82f, 54.f)), module, Axon::CURRENT_PARAM));
-        addParam(createParamCentered<RoundBlackKnob>(mm2px(Vec(38.14f, 54.f)), module, Axon::EPS_PARAM));
-        addParam(createParamCentered<RoundBlackKnob>(mm2px(Vec(53.46f, 54.f)), module, Axon::SHAPE_PARAM));
+        addParam(createParamCentered<atlas::Knob>(mm2px(Vec( 7.5f,   54.f)), module, Axon::PITCH_PARAM));
+        addParam(createParamCentered<atlas::Knob>(mm2px(Vec(22.82f, 54.f)), module, Axon::CURRENT_PARAM));
+        addParam(createParamCentered<atlas::Knob>(mm2px(Vec(38.14f, 54.f)), module, Axon::EPS_PARAM));
+        addParam(createParamCentered<atlas::Knob>(mm2px(Vec(53.46f, 54.f)), module, Axon::SHAPE_PARAM));
 
         // CV strips under CURRENT and EPS: attenuverter (y=72) + input jack (y=84)
-        addParam(createParamCentered<Trimpot>(    mm2px(Vec(22.82f, 72.f)), module, Axon::CURRENT_ATT_PARAM));
-        addParam(createParamCentered<Trimpot>(    mm2px(Vec(38.14f, 72.f)), module, Axon::EPS_ATT_PARAM));
-        addInput(createInputCentered<PJ301MPort>( mm2px(Vec(22.82f, 84.f)), module, Axon::CURRENT_INPUT));
-        addInput(createInputCentered<PJ301MPort>( mm2px(Vec(38.14f, 84.f)), module, Axon::EPS_INPUT));
+        addParam(createParamCentered<atlas::Trim>(    mm2px(Vec(22.82f, 72.f)), module, Axon::CURRENT_ATT_PARAM));
+        addParam(createParamCentered<atlas::Trim>(    mm2px(Vec(38.14f, 72.f)), module, Axon::EPS_ATT_PARAM));
+        addInput(createInputCentered<atlas::Port>( mm2px(Vec(22.82f, 84.f)), module, Axon::CURRENT_INPUT));
+        addInput(createInputCentered<atlas::Port>( mm2px(Vec(38.14f, 84.f)), module, Axon::EPS_INPUT));
 
         // I/O row (y=112): V/OCT, TRIG, SYNC (in) | OUT, SPIKE, W (out)
-        addInput(createInputCentered<PJ301MPort>(  mm2px(Vec( 6.5f, 112.f)), module, Axon::VOCT_INPUT));
-        addInput(createInputCentered<PJ301MPort>(  mm2px(Vec(15.5f, 112.f)), module, Axon::TRIG_INPUT));
-        addInput(createInputCentered<PJ301MPort>(  mm2px(Vec(24.5f, 112.f)), module, Axon::SYNC_INPUT));
-        addOutput(createOutputCentered<PJ301MPort>(mm2px(Vec(36.5f, 112.f)), module, Axon::OUT_OUTPUT));
-        addOutput(createOutputCentered<PJ301MPort>(mm2px(Vec(45.5f, 112.f)), module, Axon::SPIKE_OUTPUT));
-        addOutput(createOutputCentered<PJ301MPort>(mm2px(Vec(54.5f, 112.f)), module, Axon::W_OUTPUT));
+        addInput(createInputCentered<atlas::Port>(  mm2px(Vec( 6.5f, 112.f)), module, Axon::VOCT_INPUT));
+        addInput(createInputCentered<atlas::Port>(  mm2px(Vec(15.5f, 112.f)), module, Axon::TRIG_INPUT));
+        addInput(createInputCentered<atlas::Port>(  mm2px(Vec(24.5f, 112.f)), module, Axon::SYNC_INPUT));
+        addOutput(createOutputCentered<atlas::Port>(mm2px(Vec(36.5f, 112.f)), module, Axon::OUT_OUTPUT));
+        addOutput(createOutputCentered<atlas::Port>(mm2px(Vec(45.5f, 112.f)), module, Axon::SPIKE_OUTPUT));
+        addOutput(createOutputCentered<atlas::Port>(mm2px(Vec(54.5f, 112.f)), module, Axon::W_OUTPUT));
     }
 
     void appendContextMenu(Menu* menu) override {
         Axon* m = dynamic_cast<Axon*>(module);
         if (!m) return;
         menu->addChild(new MenuSeparator);
-        menu->addChild(createIndexPtrSubmenuItem("Anti-aliasing",
-            {"Off", "×2 oversampling", "×4 oversampling", "×8 oversampling"}, &m->oversampleMode));
+        menu->addChild(createIndexSubmenuItem("Anti-aliasing",
+            {"Off", "×2 oversampling", "×4 oversampling", "×8 oversampling"},
+            [m]() { return m->oversampleMode.load(std::memory_order_relaxed); },
+            [m](size_t index) { m->oversampleMode.store(static_cast<int>(index), std::memory_order_relaxed); }));
     }
 };
 

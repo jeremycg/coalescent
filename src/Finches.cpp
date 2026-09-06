@@ -1,5 +1,6 @@
 #include "plugin.hpp"
 #include "dsp/display_snapshot.hpp"
+#include "dsp/output_smoothing.hpp"
 #include "dsp/finches_field.hpp"
 #include "dsp/finite.hpp"
 
@@ -158,11 +159,6 @@ struct Finches : Module {
         setOutputTargets(true);
         publishSaveFrame();
     }
-
-    static float safe(float x, float fallback = 0.f) {
-        return coalescent::isFinite(x) ? x : fallback;
-    }
-
     static float clampf(float x, float lo, float hi) {
         return std::max(lo, std::min(x, hi));
     }
@@ -173,7 +169,7 @@ struct Finches : Module {
     }
 
     float inputVoltage(int id) {
-        return inputs[id].isConnected() ? safe(inputs[id].getVoltage()) : 0.f;
+        return inputs[id].isConnected() ? coalescent::finiteOr(inputs[id].getVoltage()) : 0.f;
     }
 
     float environmentFromInput() {
@@ -184,13 +180,13 @@ struct Finches : Module {
 
     coalescent::FinchesField::Parameters readParameters() {
         coalescent::FinchesField::Parameters p;
-        float mutationUnit = clampf(safe(params[MUTATE_PARAM].getValue())
-            + inputVoltage(MUTATE_INPUT) * safe(params[MUTATE_ATT_PARAM].getValue()) * CV_DEPTH,
+        float mutationUnit = clampf(coalescent::finiteOr(params[MUTATE_PARAM].getValue())
+            + inputVoltage(MUTATE_INPUT) * coalescent::finiteOr(params[MUTATE_ATT_PARAM].getValue()) * CV_DEPTH,
             0.f, 1.f);
-        float branchingUnit = clampf(safe(params[COMPETE_PARAM].getValue())
-            + inputVoltage(COMPETE_INPUT) * safe(params[COMPETE_ATT_PARAM].getValue()) * CV_DEPTH,
+        float branchingUnit = clampf(coalescent::finiteOr(params[COMPETE_PARAM].getValue())
+            + inputVoltage(COMPETE_INPUT) * coalescent::finiteOr(params[COMPETE_ATT_PARAM].getValue()) * CV_DEPTH,
             0.f, 1.f);
-        float nicheUnit = clampf(safe(params[NICHE_PARAM].getValue(), 0.48f), 0.f, 1.f);
+        float nicheUnit = clampf(coalescent::finiteOr(params[NICHE_PARAM].getValue(), 0.48f), 0.f, 1.f);
 
         p.mutation = exponentialMap(coalescent::FinchesField::mutationMin(),
                                     PANEL_MUTATION_MAX, mutationUnit);
@@ -204,7 +200,7 @@ struct Finches : Module {
     }
 
     float mutantTrait(float environment) {
-        float offset = clampf(safe(params[MUTANT_PARAM].getValue()), -1.f, 1.f) * MUTANT_RANGE;
+        float offset = clampf(coalescent::finiteOr(params[MUTANT_PARAM].getValue()), -1.f, 1.f) * MUTANT_RANGE;
         return clampf(environment + offset,
                       coalescent::FinchesField::traitMin() + 0.05f,
                       coalescent::FinchesField::traitMax() - 0.05f);
@@ -339,7 +335,7 @@ struct Finches : Module {
         }
 
         bool seedEdge = seedInputTrigger.process(inputVoltage(SEED_INPUT), 0.1f, 1.f);
-        seedEdge = seedButtonTrigger.process(safe(params[SEED_PARAM].getValue()), 0.1f, 0.9f) || seedEdge;
+        seedEdge = seedButtonTrigger.process(coalescent::finiteOr(params[SEED_PARAM].getValue()), 0.1f, 0.9f) || seedEdge;
         if (seedEdge) {
             pendingSeed = true;
             pendingSeedTrait = mutantTrait(environmentFromInput());
@@ -364,7 +360,7 @@ struct Finches : Module {
 
             if (!resetThisTick) {
                 float rateOct = clampf(
-                    safe(params[RATE_PARAM].getValue()) + inputVoltage(RATE_INPUT),
+                    coalescent::finiteOr(params[RATE_PARAM].getValue()) + inputVoltage(RATE_INPUT),
                     RATE_TOTAL_MIN, RATE_TOTAL_MAX);
                 float deltaTau = RATE_BASE * std::exp2(rateOct) * fieldWallStep;
                 field.advance(deltaTau, currentParameters);
@@ -377,11 +373,8 @@ struct Finches : Module {
         }
 
         for (int i = 0; i < SMOOTH_LEN; ++i) {
-            const float delta = target[i] - smooth[i];
-            if (std::fabs(delta) <= OUTPUT_SNAP_EPSILON)
-                smooth[i] = target[i];
-            else
-                smooth[i] += delta * outputAlpha;
+            smooth[i] = coalescent::smoothOutput(
+                smooth[i], target[i], outputAlpha, OUTPUT_SNAP_EPSILON);
         }
         outputs[MASS_L_OUTPUT].setVoltage(smooth[MASS_L_SMOOTH]);
         outputs[MASS_R_OUTPUT].setVoltage(smooth[MASS_R_SMOOTH]);
@@ -409,17 +402,6 @@ namespace finches_layout {
 struct FinchesDensityView : widget::TransparentWidget {
     Finches* module = nullptr;
     static constexpr float VISIBLE_MASS = 0.24f;
-
-    void draw(const DrawArgs& args) override {
-        nvgBeginPath(args.vg);
-        nvgRoundedRect(args.vg, 0.f, 0.f, box.size.x, box.size.y, mm2px(2.f));
-        nvgFillColor(args.vg, nvgRGB(0x07, 0x13, 0x15));
-        nvgFill(args.vg);
-        nvgStrokeColor(args.vg, nvgRGB(0x2b, 0x4c, 0x48));
-        nvgStrokeWidth(args.vg, 1.2f);
-        nvgStroke(args.vg);
-        Widget::draw(args);
-    }
 
     static float traitX(float trait, float width) {
         return clamp((trait - coalescent::FinchesField::traitMin())
@@ -459,7 +441,7 @@ struct FinchesDensityView : widget::TransparentWidget {
         nvgLineTo(vg, x + d * r * 0.98f, y - r * 0.12f);
         nvgClosePath(vg);
         nvgFill(vg);
-        nvgFillColor(vg, nvgRGBA(0x08, 0x14, 0x16, 0x90));
+        nvgFillColor(vg, atlas::rgba(0x08, 0x14, 0x16, 0x90));
         nvgBeginPath(vg);
         nvgEllipse(vg, x - d * r * 0.12f, y + r * 0.02f, r * 0.48f, r * 0.30f);
         nvgFill(vg);
@@ -485,7 +467,7 @@ struct FinchesDensityView : widget::TransparentWidget {
             nvgBeginPath(args.vg);
             nvgMoveTo(args.vg, x, top);
             nvgLineTo(args.vg, x, base);
-            nvgStrokeColor(args.vg, nvgRGBA(0x7c, 0xb7, 0xaa, 0x18));
+            nvgStrokeColor(args.vg, atlas::rgba(0x7c, 0xb7, 0xaa, 0x18));
             nvgStrokeWidth(args.vg, 1.f);
             nvgStroke(args.vg);
         }
@@ -499,7 +481,7 @@ struct FinchesDensityView : widget::TransparentWidget {
             if (i == 0) nvgMoveTo(args.vg, x, y);
             else        nvgLineTo(args.vg, x, y);
         }
-        nvgStrokeColor(args.vg, nvgRGBA(0xf0, 0xc8, 0x72, 0x45));
+        nvgStrokeColor(args.vg, atlas::rgba(0xf0, 0xc8, 0x72, 0x45));
         nvgStrokeWidth(args.vg, 1.f);
         nvgStroke(args.vg);
 
@@ -507,7 +489,7 @@ struct FinchesDensityView : widget::TransparentWidget {
         nvgBeginPath(args.vg);
         nvgMoveTo(args.vg, envX, top);
         nvgLineTo(args.vg, envX, base);
-        nvgStrokeColor(args.vg, nvgRGBA(0xf0, 0xc8, 0x72, 0x70));
+        nvgStrokeColor(args.vg, atlas::rgba(0xf0, 0xc8, 0x72, 0x70));
         nvgStrokeWidth(args.vg, 1.f);
         nvgStroke(args.vg);
 
@@ -517,7 +499,7 @@ struct FinchesDensityView : widget::TransparentWidget {
             nvgLineTo(args.vg, traitX(coalescent::FinchesField::traitAt(i), W), densityY(frame.mass[i]));
         nvgLineTo(args.vg, traitX(coalescent::FinchesField::traitAt(Finches::BINS - 1), W), base);
         nvgClosePath(args.vg);
-        nvgFillColor(args.vg, nvgRGBA(0x63, 0xc8, 0xb2, 0x35));
+        nvgFillColor(args.vg, atlas::rgba(0x63, 0xc8, 0xb2, 0x35));
         nvgFill(args.vg);
 
         nvgBeginPath(args.vg);
@@ -527,7 +509,7 @@ struct FinchesDensityView : widget::TransparentWidget {
             if (i == 0) nvgMoveTo(args.vg, x, y);
             else        nvgLineTo(args.vg, x, y);
         }
-        nvgStrokeColor(args.vg, nvgRGB(0x83, 0xdd, 0xc8));
+        nvgStrokeColor(args.vg, atlas::rgb(0x83, 0xdd, 0xc8));
         nvgStrokeWidth(args.vg, 1.5f);
         nvgLineJoin(args.vg, NVG_ROUND);
         nvgStroke(args.vg);
@@ -539,27 +521,22 @@ struct FinchesDensityView : widget::TransparentWidget {
         };
         if (frame.split) {
             drawFinch(args.vg, traitX(frame.lowTrait, W), birdY(frame.lowTrait), birdR, -1,
-                      nvgRGB(0x74, 0xc9, 0xf0));
+                      atlas::rgb(0x74, 0xc9, 0xf0));
             drawFinch(args.vg, traitX(frame.highTrait, W), birdY(frame.highTrait), birdR, 1,
-                      nvgRGB(0xf0, 0xb8, 0x68));
+                      atlas::rgb(0xf0, 0xb8, 0x68));
         }
         else {
             drawFinch(args.vg, traitX(frame.lowTrait, W), birdY(frame.lowTrait), birdR, 1,
-                      nvgRGB(0xe8, 0xd4, 0x82));
+                      atlas::rgb(0xe8, 0xd4, 0x82));
         }
         nvgResetScissor(args.vg);
 
         std::shared_ptr<Font> font = APP->window->loadFont(asset::system("res/fonts/DejaVuSans.ttf"));
-        if (font) {
+if (font) {
             nvgFontFaceId(args.vg, font->handle);
-            nvgFontSize(args.vg, mm2px(3.2f));
-            nvgTextLetterSpacing(args.vg, mm2px(0.5f));
-            nvgFillColor(args.vg, nvgRGBA(0xe8, 0xd4, 0x82, 0xdd));
-            nvgTextAlign(args.vg, NVG_ALIGN_LEFT | NVG_ALIGN_TOP);
-            nvgText(args.vg, mm2px(2.6f), mm2px(2.2f), "FINCHES", nullptr);
             nvgTextLetterSpacing(args.vg, 0.f);
             nvgFontSize(args.vg, mm2px(2.1f));
-            nvgFillColor(args.vg, nvgRGBA(0x8a, 0xb7, 0xae, 0xa0));
+            nvgFillColor(args.vg, atlas::muted());
             nvgTextAlign(args.vg, NVG_ALIGN_RIGHT | NVG_ALIGN_BOTTOM);
             nvgText(args.vg, W - mm2px(2.4f), H - mm2px(1.8f), "trait ecology", nullptr);
         }
@@ -568,16 +545,16 @@ struct FinchesDensityView : widget::TransparentWidget {
 
 struct FinchesLabels : widget::Widget {
     void draw(const DrawArgs& args) override {
-        std::shared_ptr<Font> font = APP->window->loadFont(asset::system("res/fonts/Nunito-Bold.ttf"));
+        std::shared_ptr<Font> font = atlas::labelFont();
         if (!font)
             return;
         nvgFontFaceId(args.vg, font->handle);
         nvgTextLetterSpacing(args.vg, 0.f);
-        nvgFillColor(args.vg, nvgRGB(0xe6, 0xf1, 0xef));
+        nvgFillColor(args.vg, atlas::text());
         nvgTextAlign(args.vg, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
         auto label = [&](float xmm, float ymm, const char* text, float size = 1.65f) {
             nvgFontSize(args.vg, mm2px(size * 1.72f));
-            nvgText(args.vg, mm2px(xmm), mm2px(ymm), text, nullptr);
+            atlas::labelText(args.vg, mm2px(xmm), mm2px(ymm), text);
         };
         using namespace finches_layout;
         const char* knobs[5] = {"RATE", "MUTATE", "COMPETE", "NICHE", "MUTANT"};
@@ -598,13 +575,15 @@ struct FinchesLabels : widget::Widget {
 struct FinchesWidget : ModuleWidget {
     FinchesWidget(Finches* module) {
         setModule(module);
-        setPanel(createPanel(asset::plugin(pluginInstance, "res/Finches.svg")));
+        setPanel(createPanel(asset::plugin(pluginInstance, "res/Finches.svg"),
+                             asset::plugin(pluginInstance, "res/dark/Finches.svg")));
+        atlas::addCaption(this, "FINCHES");
         addPanelLabels<FinchesLabels>(this);
 
-        addChild(createWidget<ScrewSilver>(mm2px(Vec(1.f, 1.f))));
-        addChild(createWidget<ScrewSilver>(mm2px(Vec(65.12f, 1.f))));
-        addChild(createWidget<ScrewSilver>(mm2px(Vec(1.f, 122.f))));
-        addChild(createWidget<ScrewSilver>(mm2px(Vec(65.12f, 122.f))));
+        addChild(createWidget<ThemedScrew>(mm2px(Vec(1.f, 1.f))));
+        addChild(createWidget<ThemedScrew>(mm2px(Vec(65.12f, 1.f))));
+        addChild(createWidget<ThemedScrew>(mm2px(Vec(1.f, 122.f))));
+        addChild(createWidget<ThemedScrew>(mm2px(Vec(65.12f, 122.f))));
 
         FinchesDensityView* view = new FinchesDensityView();
         view->module = module;
@@ -616,23 +595,23 @@ struct FinchesWidget : ModuleWidget {
         const int knobs[5] = {Finches::RATE_PARAM, Finches::MUTATE_PARAM, Finches::COMPETE_PARAM,
                               Finches::NICHE_PARAM, Finches::MUTANT_PARAM};
         for (int i = 0; i < 5; ++i)
-            addParam(createParamCentered<RoundBlackKnob>(mm2px(Vec(COL5[i], KNOB_Y)), module, knobs[i]));
-        addParam(createParamCentered<Trimpot>(mm2px(Vec(COL5[1], ATT_Y)), module, Finches::MUTATE_ATT_PARAM));
-        addParam(createParamCentered<Trimpot>(mm2px(Vec(COL5[2], ATT_Y)), module, Finches::COMPETE_ATT_PARAM));
-        addParam(createParamCentered<TL1105>(mm2px(Vec(COL5[4], ATT_Y)), module, Finches::SEED_PARAM));
+            addParam(createParamCentered<atlas::Knob>(mm2px(Vec(COL5[i], KNOB_Y)), module, knobs[i]));
+        addParam(createParamCentered<atlas::Trim>(mm2px(Vec(COL5[1], ATT_Y)), module, Finches::MUTATE_ATT_PARAM));
+        addParam(createParamCentered<atlas::Trim>(mm2px(Vec(COL5[2], ATT_Y)), module, Finches::COMPETE_ATT_PARAM));
+        addParam(createParamCentered<atlas::Button>(mm2px(Vec(COL5[4], ATT_Y)), module, Finches::SEED_PARAM));
 
         const int inputs[5] = {Finches::RATE_INPUT, Finches::MUTATE_INPUT, Finches::COMPETE_INPUT,
                                Finches::ENV_INPUT, Finches::SEED_INPUT};
         for (int i = 0; i < 5; ++i)
-            addInput(createInputCentered<PJ301MPort>(mm2px(Vec(COL5[i], IN_Y)), module, inputs[i]));
+            addInput(createInputCentered<atlas::Port>(mm2px(Vec(COL5[i], IN_Y)), module, inputs[i]));
 
         const int outputs[5] = {Finches::MASS_L_OUTPUT, Finches::MASS_R_OUTPUT, Finches::SPREAD_OUTPUT,
                                 Finches::PITCH_L_OUTPUT, Finches::PITCH_R_OUTPUT};
         for (int i = 0; i < 5; ++i)
-            addOutput(createOutputCentered<PJ301MPort>(mm2px(Vec(COL5[i], OUT_Y)), module, outputs[i]));
-        addInput(createInputCentered<PJ301MPort>(mm2px(Vec(COL3[0], EVENT_Y)), module, Finches::RESET_INPUT));
-        addOutput(createOutputCentered<PJ301MPort>(mm2px(Vec(COL3[1], EVENT_Y)), module, Finches::SPLIT_OUTPUT));
-        addOutput(createOutputCentered<PJ301MPort>(mm2px(Vec(COL3[2], EVENT_Y)), module, Finches::MERGE_OUTPUT));
+            addOutput(createOutputCentered<atlas::Port>(mm2px(Vec(COL5[i], OUT_Y)), module, outputs[i]));
+        addInput(createInputCentered<atlas::Port>(mm2px(Vec(COL3[0], EVENT_Y)), module, Finches::RESET_INPUT));
+        addOutput(createOutputCentered<atlas::Port>(mm2px(Vec(COL3[1], EVENT_Y)), module, Finches::SPLIT_OUTPUT));
+        addOutput(createOutputCentered<atlas::Port>(mm2px(Vec(COL3[2], EVENT_Y)), module, Finches::MERGE_OUTPUT));
     }
 };
 

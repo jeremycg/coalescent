@@ -71,6 +71,13 @@ CV outputs expose eight linked habitats on one cable. Lineages' TRAITS output is
 polyphonic too: its channel count is fixed by the generated tree's 2–16 samples,
 even while an uncommitted SAMPLES change marks that tree dirty.
 
+## Light and dark panels
+
+All eleven modules follow Rack's **View > Use dark panels if available** setting.
+Signal Atlas uses light or charcoal panels, colored name bands, and theme-aware
+live plots. Switching themes does not change the sound, controls, or saved state.
+Screenshots are available in [light](docs/img/) and [dark](docs/img/dark/) variants.
+
 ## Modules — full documentation
 
 - [GENDYN](docs/gendyn.md) — dynamic stochastic synthesis
@@ -150,6 +157,8 @@ RACK_DIR=~/Rack2-SDK-win/Rack-SDK \
 `make dist` writes a `.vcvplugin` bundle to `dist/`. CI (`.github/workflows/build.yml`)
 builds Linux x64, Windows x64 and macOS arm64 on every push, and attaches the
 bundles to a GitHub Release on a `v*` tag.
+Release tags must exactly match `v` followed by the manifest version. Intel
+macOS is built separately on `macos-15-intel` as a non-gating, best-effort job.
 
 ### Tests
 
@@ -170,6 +179,10 @@ exercises construction, ordinary and hostile-CV output finiteness, Rack's actual
 context-menu Initialize path, and module-specific wrapper contracts: state recall,
 event routing, polyphony, transport, and deterministic reset behavior where
 applicable. Both SDK targets run in CI after the SDK download.
+The SDK-free checks also stress the snapshot handoff with concurrent producers
+and consumers and compare cached path sampling against the uncached reference.
+Rack checks exercise live sample-rate transitions across 32--192 kHz in all
+eleven wrappers and concurrent menu-setting changes in GENDYN, Axon, and Soma.
 
 ```bash
 make check                                 # SDK-free stability/calibration/RK4
@@ -179,6 +192,22 @@ make check-rack RACK_DIR=~/Rack2-SDK/Rack-SDK   # Linux Rack wrapper integration
 
 If `libRack.so` dependencies are installed outside the system library path,
 pass their colon-separated directories as `RACK_RUNTIME_LIBRARY_PATH`.
+
+On Linux x64, `make bench-neuron-paths` uses the same SDK/runtime setup to
+compare continuous and scheduled guide capture in the production Axon/Soma
+wrappers. It reports CPU timings and requires matching output-stream hashes for
+six mono/polyphonic voicings. Both modes run in one executable so compiler
+differences between separately optimized builds do not masquerade as DSP changes.
+Timing is diagnostic, not a CI performance threshold.
+
+`make render-panels` captures the built plugin's actual Rack widgets in both
+themes and checks theme switching, control bounds, and saved-state invariance.
+It needs Linux, a full Rack installation for assets, and a working OpenGL
+display. Set `RACK_SYSTEM_DIR` to the Rack installation and `PANEL_OUTPUT_DIR`
+to the capture destination. For gallery captures, also set `PANEL_GALLERY` to
+`patches/coalescent_gallery.vcv` and `FUNDAMENTAL_DIR` to the installed Fundamental
+plugin directory. This development tool uses private SDK host APIs and may need
+a matching host library; it does not replace interactive testing in Rack.
 
 Each production-core contract can also be built and run on its own:
 

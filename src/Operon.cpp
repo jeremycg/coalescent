@@ -288,18 +288,6 @@ namespace opl {
 struct OperonScope : widget::TransparentWidget {
     Operon* module = nullptr;
 
-    // Dark "screen" + bezel (house style — the SVG is just panel + rails + screws).
-    void draw(const DrawArgs& args) override {
-        nvgBeginPath(args.vg);
-        nvgRoundedRect(args.vg, 0, 0, box.size.x, box.size.y, mm2px(2.f));
-        nvgFillColor(args.vg, nvgRGB(0x0a, 0x07, 0x12));
-        nvgFill(args.vg);
-        nvgStrokeColor(args.vg, nvgRGB(0x3a, 0x2b, 0x4d));
-        nvgStrokeWidth(args.vg, 1.2f);
-        nvgStroke(args.vg);
-        Widget::draw(args);
-    }
-
     void drawLayer(const DrawArgs& args, int layer) override {
         if (layer != 1) return;
         const int N = Operon::HIST_N;
@@ -310,19 +298,19 @@ struct OperonScope : widget::TransparentWidget {
         // three stacked lanes (title occupies the top ~20%), one protein each
         const float laneMid[3] = { H * 0.36f, H * 0.58f, H * 0.80f };
         const float laneH = H * 0.10f;     // ±peak maps to ±laneH within a lane
-        const NVGcolor col[3] = { nvgRGB(0xd0, 0xb8, 0xff), nvgRGB(0xa8, 0x82, 0xf0), nvgRGB(0x82, 0x60, 0xd8) };
+        const NVGcolor col[3] = { atlas::rgb(0xd0, 0xb8, 0xff), atlas::rgb(0xa8, 0x82, 0xf0), atlas::rgb(0x82, 0x60, 0xd8) };
 
         nvgScissor(args.vg, 0, 0, W, H);
         // faint vertical guides — eyeball phase alignment across the three lanes
         for (int g = 1; g < 8; ++g) {
             float x = W * g / 8.f;
             nvgBeginPath(args.vg); nvgMoveTo(args.vg, x, 0); nvgLineTo(args.vg, x, H);
-            nvgStrokeColor(args.vg, nvgRGBA(0xc8, 0xb0, 0xff, 0x16)); nvgStrokeWidth(args.vg, 1.f); nvgStroke(args.vg);
+            nvgStrokeColor(args.vg, atlas::rgba(0xc8, 0xb0, 0xff, 0x16)); nvgStrokeWidth(args.vg, 1.f); nvgStroke(args.vg);
         }
         for (int k = 0; k < 3; ++k) {
             // faint lane baseline
             nvgBeginPath(args.vg); nvgMoveTo(args.vg, 0, laneMid[k]); nvgLineTo(args.vg, W, laneMid[k]);
-            nvgStrokeColor(args.vg, nvgRGBA(0x6a, 0x50, 0x9e, 0x35)); nvgStrokeWidth(args.vg, 1.f); nvgStroke(args.vg);
+            nvgStrokeColor(args.vg, atlas::rgba(0x6a, 0x50, 0x9e, 0x35)); nvgStrokeWidth(args.vg, 1.f); nvgStroke(args.vg);
             // trace, oldest (left) → newest (right)
             nvgBeginPath(args.vg);
             for (int i = 0; i < N; ++i) {
@@ -338,31 +326,21 @@ struct OperonScope : widget::TransparentWidget {
         }
         nvgResetScissor(args.vg);
 
-        // Title (top-left, DejaVuSans, letter-spaced, violet accent).
-        std::shared_ptr<Font> font = APP->window->loadFont(asset::system("res/fonts/DejaVuSans.ttf"));
-        if (font) {
-            nvgFontFaceId(args.vg, font->handle);
-            nvgFontSize(args.vg, mm2px(3.2f));
-            nvgTextLetterSpacing(args.vg, mm2px(0.5f));
-            nvgFillColor(args.vg, nvgRGBA(0xc8, 0xb0, 0xff, 0xcc));
-            nvgTextAlign(args.vg, NVG_ALIGN_LEFT | NVG_ALIGN_TOP);
-            nvgText(args.vg, mm2px(2.6f), mm2px(2.2f), "OPERON", NULL);
-            nvgTextLetterSpacing(args.vg, 0.f);
-        }
+
     }
 };
 
 // Control labels (nanosvg ignores <text>, so labels live here on the panel).
 struct OperonLabels : widget::Widget {
     void draw(const DrawArgs& args) override {
-        std::shared_ptr<Font> font = APP->window->loadFont(asset::system("res/fonts/Nunito-Bold.ttf"));
+        std::shared_ptr<Font> font = atlas::labelFont();
         if (!font) return;
         nvgFontFaceId(args.vg, font->handle);
-        nvgFillColor(args.vg, nvgRGB(0xe6, 0xe6, 0xf2));   // near-white, ~13:1 (house legibility spec)
+        nvgFillColor(args.vg, atlas::text());   // Theme-aware label contrast.
         nvgTextAlign(args.vg, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
         auto label = [&](float xmm, float ymm, const char* s, float sz = 2.0f) {
             nvgFontSize(args.vg, mm2px(sz * 1.72f));       // Nunito Bold, sized up for legibility
-            nvgText(args.vg, mm2px(xmm), mm2px(ymm), s, nullptr);
+            atlas::labelText(args.vg, mm2px(xmm), mm2px(ymm), s);
         };
         using namespace opl;
         const char* knobL[5] = {"PITCH", "DRIVE", "HILL", "DECAY", "LEAK"};
@@ -382,13 +360,15 @@ struct OperonWidget : ModuleWidget {
 
     OperonWidget(Operon* module) {
         setModule(module);
-        setPanel(createPanel(asset::plugin(pluginInstance, "res/Operon.svg")));
+        setPanel(createPanel(asset::plugin(pluginInstance, "res/Operon.svg"),
+                             asset::plugin(pluginInstance, "res/dark/Operon.svg")));
+        atlas::addCaption(this, "OPERON");
         addPanelLabels<OperonLabels>(this);
 
-        addChild(createWidget<ScrewSilver>(mm2px(Vec(1.0f, 1.0f))));
-        addChild(createWidget<ScrewSilver>(mm2px(Vec(65.12f, 1.0f))));
-        addChild(createWidget<ScrewSilver>(mm2px(Vec(1.0f, 122.0f))));
-        addChild(createWidget<ScrewSilver>(mm2px(Vec(65.12f, 122.0f))));
+        addChild(createWidget<ThemedScrew>(mm2px(Vec(1.0f, 1.0f))));
+        addChild(createWidget<ThemedScrew>(mm2px(Vec(65.12f, 1.0f))));
+        addChild(createWidget<ThemedScrew>(mm2px(Vec(1.0f, 122.0f))));
+        addChild(createWidget<ThemedScrew>(mm2px(Vec(65.12f, 122.0f))));
 
         OperonScope* scope = new OperonScope();
         scope->module = module;
@@ -401,22 +381,22 @@ struct OperonWidget : ModuleWidget {
         const int knobId[5] = {Operon::PITCH_PARAM, Operon::ALPHA_PARAM, Operon::HILL_PARAM,
                                Operon::BETA_PARAM, Operon::LEAK_PARAM};
         for (int i = 0; i < 5; ++i)
-            addParam(createParamCentered<RoundBlackKnob>(mm2px(Vec(COL5[i], KNOB_Y)), module, knobId[i]));
+            addParam(createParamCentered<atlas::Knob>(mm2px(Vec(COL5[i], KNOB_Y)), module, knobId[i]));
         // Attenuverters under ALPHA/HILL/BETA
         const int attId[3] = {Operon::ALPHA_ATT_PARAM, Operon::HILL_ATT_PARAM, Operon::BETA_ATT_PARAM};
         for (int i = 0; i < 3; ++i)
-            addParam(createParamCentered<Trimpot>(mm2px(Vec(ATT3[i], ATT_Y)), module, attId[i]));
+            addParam(createParamCentered<atlas::Trim>(mm2px(Vec(ATT3[i], ATT_Y)), module, attId[i]));
         // Input row: VOCT, ALPHA, HILL, BETA, PERTURB
         const int inId[5] = {Operon::VOCT_INPUT, Operon::ALPHA_INPUT, Operon::HILL_INPUT,
                              Operon::BETA_INPUT, Operon::PERTURB_INPUT};
         for (int i = 0; i < 5; ++i)
-            addInput(createInputCentered<PJ301MPort>(mm2px(Vec(COL5[i], IN_Y)), module, inId[i]));
+            addInput(createInputCentered<atlas::Port>(mm2px(Vec(COL5[i], IN_Y)), module, inId[i]));
         // Output rows: OUT1/2/3 then GATE1/2/3
         const int outId[3] = {Operon::OUT1_OUTPUT, Operon::OUT2_OUTPUT, Operon::OUT3_OUTPUT};
         const int gateId[3] = {Operon::GATE1_OUTPUT, Operon::GATE2_OUTPUT, Operon::GATE3_OUTPUT};
         for (int i = 0; i < 3; ++i) {
-            addOutput(createOutputCentered<PJ301MPort>(mm2px(Vec(COL3[i], OUT_Y)), module, outId[i]));
-            addOutput(createOutputCentered<PJ301MPort>(mm2px(Vec(COL3[i], GATE_Y)), module, gateId[i]));
+            addOutput(createOutputCentered<atlas::Port>(mm2px(Vec(COL3[i], OUT_Y)), module, outId[i]));
+            addOutput(createOutputCentered<atlas::Port>(mm2px(Vec(COL3[i], GATE_Y)), module, gateId[i]));
         }
     }
 };

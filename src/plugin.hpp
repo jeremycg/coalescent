@@ -5,6 +5,8 @@ using namespace rack;
 
 extern Plugin* pluginInstance;
 
+#include "atlas.hpp"
+
 // Fluctuations series — dynamical instruments and modulators.
 extern Model* modelGENDYN;   // stochastic (Xenakis GENDYN)
 extern Model* modelHaptik;   // physical-modelling ring

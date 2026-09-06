@@ -322,18 +322,6 @@ struct FoxTrailView : widget::TransparentWidget {
     // exact isometric projection over both regimes.
     static constexpr float DISP_SCALE = 3.4f;
 
-    // Dark "screen" + bezel (house style — the SVG is just panel + rails + screws).
-    void draw(const DrawArgs& args) override {
-        nvgBeginPath(args.vg);
-        nvgRoundedRect(args.vg, 0, 0, box.size.x, box.size.y, mm2px(2.f));
-        nvgFillColor(args.vg, nvgRGB(0x0a, 0x12, 0x0c));
-        nvgFill(args.vg);
-        nvgStrokeColor(args.vg, nvgRGB(0x2b, 0x40, 0x30));
-        nvgStrokeWidth(args.vg, 1.2f);
-        nvgStroke(args.vg);
-        Widget::draw(args);
-    }
-
     // Fixed soft-limit lens: linear until 0.75·lim (covers the default and chaos
     // range untouched), then a smooth tanh roll-off to lim. Deep-WILD overshoot
     // curves gracefully toward the bezel instead of hard-clamping into a flat line
@@ -392,7 +380,7 @@ struct FoxTrailView : widget::TransparentWidget {
 
         // origin marker (the coexistence equilibrium) — faint grass green
         nvgBeginPath(args.vg); nvgCircle(args.vg, ctr.x, ctr.y, 1.5f);
-        nvgFillColor(args.vg, nvgRGBA(0x8a, 0xd0, 0x6a, 0x55)); nvgFill(args.vg);
+        nvgFillColor(args.vg, atlas::rgba(0x8a, 0xd0, 0x6a, 0x55)); nvgFill(args.vg);
 
         static const Foxes::Trail dummy;
         const Foxes::Trail& tr = module ? module->displaySnapshot.consume() : dummy;
@@ -439,7 +427,7 @@ struct FoxTrailView : widget::TransparentWidget {
                     Vec p = project(ctr, latched.pt[(start + i) % TRAIL_N]);
                     if (i == lo) nvgMoveTo(args.vg, p.x, p.y); else nvgLineTo(args.vg, p.x, p.y);
                 }
-                nvgStrokeColor(args.vg, nvgRGBA(0xf0, 0xa8, 0x3c, alpha));
+                nvgStrokeColor(args.vg, atlas::rgba(0xf0, 0xa8, 0x3c, alpha));
                 nvgStrokeWidth(args.vg, 1.3f); nvgStroke(args.vg);
             }
             // Slow playhead: sweep the fox along the SAME latched trail there-and-back
@@ -450,21 +438,16 @@ struct FoxTrailView : widget::TransparentWidget {
             Vec p0 = project(ctr, latched.pt[(start + i0) % TRAIL_N]);
             Vec p1 = project(ctr, latched.pt[(start + i1) % TRAIL_N]);
             Vec hp = p0.plus(p1.minus(p0).mult(fr));
-            drawFox(args.vg, hp.x, hp.y, FOX_RADIUS, nvgRGB(0xff, 0xb4, 0x54));
+            drawFox(args.vg, hp.x, hp.y, FOX_RADIUS, atlas::rgb(0xff, 0xb4, 0x54));
         }
 
-        // Title (top-left) + hint (bottom-right), DejaVuSans, amber accent.
+        // Plot status.
         std::shared_ptr<Font> font = APP->window->loadFont(asset::system("res/fonts/DejaVuSans.ttf"));
-        if (font) {
+if (font) {
             nvgFontFaceId(args.vg, font->handle);
-            nvgFontSize(args.vg, mm2px(3.2f));
-            nvgTextLetterSpacing(args.vg, mm2px(0.5f));
-            nvgFillColor(args.vg, nvgRGBA(0xf0, 0xc0, 0x78, 0xcc));
-            nvgTextAlign(args.vg, NVG_ALIGN_LEFT | NVG_ALIGN_TOP);
-            nvgText(args.vg, mm2px(2.6f), mm2px(2.2f), "FOXES", NULL);
             nvgTextLetterSpacing(args.vg, 0.f);
             nvgFontSize(args.vg, mm2px(2.2f));
-            nvgFillColor(args.vg, nvgRGBA(0xa8, 0xc0, 0x88, 0xaa));
+            nvgFillColor(args.vg, atlas::muted());
             nvgTextAlign(args.vg, NVG_ALIGN_RIGHT | NVG_ALIGN_BOTTOM);
             nvgText(args.vg, box.size.x - mm2px(2.4f), box.size.y - mm2px(1.8f), "food chain", NULL);
         }
@@ -474,14 +457,14 @@ struct FoxTrailView : widget::TransparentWidget {
 // Control labels (nanosvg ignores <text>, so labels live here on the panel).
 struct FoxesLabels : widget::Widget {
     void draw(const DrawArgs& args) override {
-        std::shared_ptr<Font> font = APP->window->loadFont(asset::system("res/fonts/Nunito-Bold.ttf"));
+        std::shared_ptr<Font> font = atlas::labelFont();
         if (!font) return;
         nvgFontFaceId(args.vg, font->handle);
-        nvgFillColor(args.vg, nvgRGB(0xe6, 0xf2, 0xe6));   // near-white, house legibility spec
+        nvgFillColor(args.vg, atlas::text());   // Theme-aware label contrast.
         nvgTextAlign(args.vg, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
         auto label = [&](float xmm, float ymm, const char* s, float sz = 1.9f) {
             nvgFontSize(args.vg, mm2px(sz * 1.72f));
-            nvgText(args.vg, mm2px(xmm), mm2px(ymm), s, nullptr);
+            atlas::labelText(args.vg, mm2px(xmm), mm2px(ymm), s);
         };
         using namespace fpl;
         const char* kl[3] = {"RATE", "BALANCE", "WILD"};
@@ -499,12 +482,14 @@ struct FoxesWidget : ModuleWidget {
 
     FoxesWidget(Foxes* module) {
         setModule(module);
-        setPanel(createPanel(asset::plugin(pluginInstance, "res/Foxes.svg")));
+        setPanel(createPanel(asset::plugin(pluginInstance, "res/Foxes.svg"),
+                             asset::plugin(pluginInstance, "res/dark/Foxes.svg")));
+        atlas::addCaption(this, "FOXES");
         addPanelLabels<FoxesLabels>(this);
-        addChild(createWidget<ScrewSilver>(mm2px(Vec(1.0f, 1.0f))));
-        addChild(createWidget<ScrewSilver>(mm2px(Vec(54.96f, 1.0f))));
-        addChild(createWidget<ScrewSilver>(mm2px(Vec(1.0f, 122.0f))));
-        addChild(createWidget<ScrewSilver>(mm2px(Vec(54.96f, 122.0f))));
+        addChild(createWidget<ThemedScrew>(mm2px(Vec(1.0f, 1.0f))));
+        addChild(createWidget<ThemedScrew>(mm2px(Vec(54.96f, 1.0f))));
+        addChild(createWidget<ThemedScrew>(mm2px(Vec(1.0f, 122.0f))));
+        addChild(createWidget<ThemedScrew>(mm2px(Vec(54.96f, 122.0f))));
 
         FoxTrailView* tv = new FoxTrailView();
         tv->module = module;
@@ -513,20 +498,20 @@ struct FoxesWidget : ModuleWidget {
         addChild(tv);
 
         using namespace fpl;
-        addParam(createParamCentered<RoundBlackKnob>(mm2px(Vec(KNOB_X[0], KNOB_Y)), module, Foxes::RATE_PARAM));
-        addParam(createParamCentered<RoundBlackKnob>(mm2px(Vec(KNOB_X[1], KNOB_Y)), module, Foxes::BALANCE_PARAM));
-        addParam(createParamCentered<RoundBlackKnob>(mm2px(Vec(KNOB_X[2], KNOB_Y)), module, Foxes::WILD_PARAM));
-        addParam(createParamCentered<Trimpot>(mm2px(Vec(KNOB_X[1], ATT_Y)), module, Foxes::BALANCE_ATT_PARAM));
-        addParam(createParamCentered<Trimpot>(mm2px(Vec(KNOB_X[2], ATT_Y)), module, Foxes::WILD_ATT_PARAM));
+        addParam(createParamCentered<atlas::Knob>(mm2px(Vec(KNOB_X[0], KNOB_Y)), module, Foxes::RATE_PARAM));
+        addParam(createParamCentered<atlas::Knob>(mm2px(Vec(KNOB_X[1], KNOB_Y)), module, Foxes::BALANCE_PARAM));
+        addParam(createParamCentered<atlas::Knob>(mm2px(Vec(KNOB_X[2], KNOB_Y)), module, Foxes::WILD_PARAM));
+        addParam(createParamCentered<atlas::Trim>(mm2px(Vec(KNOB_X[1], ATT_Y)), module, Foxes::BALANCE_ATT_PARAM));
+        addParam(createParamCentered<atlas::Trim>(mm2px(Vec(KNOB_X[2], ATT_Y)), module, Foxes::WILD_ATT_PARAM));
 
         const int inId[4] = {Foxes::VOCT_INPUT, Foxes::BALANCE_INPUT, Foxes::WILD_INPUT, Foxes::KICK_INPUT};
         for (int i = 0; i < 4; ++i)
-            addInput(createInputCentered<PJ301MPort>(mm2px(Vec(IN_X[i], IN_Y)), module, inId[i]));
+            addInput(createInputCentered<atlas::Port>(mm2px(Vec(IN_X[i], IN_Y)), module, inId[i]));
         const int outId[3] = {Foxes::GRASS_OUTPUT, Foxes::BUNNY_OUTPUT, Foxes::FOX_OUTPUT};
         const int popId[3] = {Foxes::GRASS_PEAK_OUTPUT, Foxes::BUNNY_PEAK_OUTPUT, Foxes::FOX_PEAK_OUTPUT};
         for (int i = 0; i < 3; ++i) {
-            addOutput(createOutputCentered<PJ301MPort>(mm2px(Vec(OUT_X[i], OUT_Y)), module, outId[i]));
-            addOutput(createOutputCentered<PJ301MPort>(mm2px(Vec(OUT_X[i], PEAK_Y)), module, popId[i]));
+            addOutput(createOutputCentered<atlas::Port>(mm2px(Vec(OUT_X[i], OUT_Y)), module, outId[i]));
+            addOutput(createOutputCentered<atlas::Port>(mm2px(Vec(OUT_X[i], PEAK_Y)), module, popId[i]));
         }
     }
 };

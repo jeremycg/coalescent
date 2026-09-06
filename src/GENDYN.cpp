@@ -77,7 +77,7 @@ struct GENDYN : Module {
     // Seed shape (0=Sine 1=Triangle 2=Saw 3=Square 4=Random) + a menu re-seed
     // request. Sine default: the oscillator boots as a clean pitched tone that the
     // stochastic walk then evolves — far more discoverable than a random noise seed.
-    int   initShape = 0;
+    std::atomic<int> initShape{0};
     int   lastInitShape = -1;        // forces a reseed when the shape changes
     std::atomic<bool> reseedPending{false};   // UI menu sets; DSP reads-and-clears (exchange), so a reseed can't be lost
     bool  restoredPending = false;   // dataFromJson set the arrays; process() must recompute
@@ -172,7 +172,7 @@ struct GENDYN : Module {
 
     json_t* dataToJson() override {
         json_t* root = json_object();
-        json_object_set_new(root, "initShape", json_integer(initShape));
+        json_object_set_new(root, "initShape", json_integer(initShape.load(std::memory_order_relaxed)));
         // Persist the evolved waveform + walk velocities so a saved sound reloads as
         // itself. Read the audio thread's coherent snapshot, not the live arrays.
         const SaveFrame& f = saveSnapshot.consume();
@@ -315,12 +315,12 @@ struct GENDYN : Module {
     // shapes (sine/triangle/saw/square) start from a clean waveform with equal
     // segment durations (durCenter) so the tone is pitched and recognisable; the
     // stochastic walk then evolves it. "Random" reproduces the classic noisy seed.
-    void initBreakpoints(int N, float bAmp, float durCenter, float bDurMin, float bDurMax) {
+    void initBreakpoints(int N, float bAmp, float durCenter, float bDurMin, float bDurMax, int shape) {
         sum_dur = 0.f;
         for (int i = 0; i < N; i++) {
             const float ph = (float) i / (float) N;   // 0..1 over one cycle
             float a;
-            switch (initShape) {
+            switch (shape) {
                 case 1:  a = 1.f - 4.f * std::fabs(ph - 0.5f); break;    // triangle
                 case 2:  a = 2.f * ph - 1.f; break;                      // saw
                 case 3:  a = ph < 0.5f ? 1.f : -1.f; break;              // square
@@ -328,7 +328,7 @@ struct GENDYN : Module {
                 default: a = std::sin(2.f * (float) M_PI * ph); break;   // sine
             }
             amp[i] = a * bAmp;
-            dur[i] = (initShape == 4)
+            dur[i] = (shape == 4)
                    ? bDurMin + rack::random::uniform() * (bDurMax - bDurMin)  // random pitch jitter
                    : std::max(1.f, durCenter);                                              // equal → stable pitch
             step_amp[i] = 0.f;
@@ -472,11 +472,12 @@ struct GENDYN : Module {
         // exchange() reads-and-clears the menu's reseed request atomically, so a
         // request set by the UI between a plain read and a plain clear can't be lost.
         bool doReseed = reseedPending.exchange(false, std::memory_order_relaxed);
-        if (N != last_N || initShape != lastInitShape || doReseed) {
-            initBreakpoints(N, bAmp, durCenter, bDurMin, bDurMax);
+        const int shape = initShape.load(std::memory_order_relaxed);
+        if (N != last_N || shape != lastInitShape || doReseed) {
+            initBreakpoints(N, bAmp, durCenter, bDurMin, bDurMax, shape);
             updateNormAndFreq(lockPitch, args.sampleRate, centerFreq);
             current_dur = std::max(1, (int)(dur[0] * norm_k));
-            last_N = N; lastInitShape = initShape;
+            last_N = N; lastInitShape = shape;
             restoredPending = false;                 // reinit already recomputed the caches
             publishSaveFrame(N, args.sampleRate);    // seeded state is immediately saveable
         } else if (restoredPending) {
@@ -621,17 +622,6 @@ struct GENDYN : Module {
 struct GENDYScope : Widget {
     GENDYN* module = nullptr;
 
-    void draw(const DrawArgs& args) override {
-        nvgBeginPath(args.vg);
-        nvgRoundedRect(args.vg, 0, 0, box.size.x, box.size.y, mm2px(2.f));
-        nvgFillColor(args.vg, nvgRGB(0x07, 0x07, 0x12));
-        nvgFill(args.vg);
-        nvgStrokeColor(args.vg, nvgRGB(0x2b, 0x2b, 0x4d));
-        nvgStrokeWidth(args.vg, 1.2f);
-        nvgStroke(args.vg);
-        Widget::draw(args);
-    }
-
     void drawLayer(const DrawArgs& args, int layer) override {
         if (layer == 1) {
             nvgScissor(args.vg, 0.f, 0.f, box.size.x, box.size.y);
@@ -650,7 +640,7 @@ struct GENDYScope : Widget {
                 nvgBeginPath(args.vg);
                 nvgMoveTo(args.vg, 0, Y(sgn * bAmp));
                 nvgLineTo(args.vg, W, Y(sgn * bAmp));
-                nvgStrokeColor(args.vg, nvgRGBA(0x40, 0x90, 0x70, 0x40));
+                nvgStrokeColor(args.vg, atlas::rgba(0x40, 0x90, 0x70, 0x40));
                 nvgStrokeWidth(args.vg, 1.f);
                 nvgStroke(args.vg);
             }
@@ -702,10 +692,10 @@ struct GENDYScope : Widget {
             }
             nvgLineCap(args.vg, NVG_ROUND);
             nvgLineJoin(args.vg, NVG_ROUND);
-            nvgStrokeColor(args.vg, nvgRGBA(0x55, 0xe0, 0xa0, 0x55));   // green glow
+            nvgStrokeColor(args.vg, atlas::rgba(0x55, 0xe0, 0xa0, 0x55));   // green glow
             nvgStrokeWidth(args.vg, 3.2f);
             nvgStroke(args.vg);
-            nvgStrokeColor(args.vg, nvgRGB(0xc0, 0xff, 0xd8));          // bright core
+            nvgStrokeColor(args.vg, atlas::rgb(0xc0, 0xff, 0xd8));          // bright core
             nvgStrokeWidth(args.vg, 1.2f);
             nvgStroke(args.vg);
 
@@ -717,25 +707,24 @@ struct GENDYScope : Widget {
                     float x = cum / total * W;
                     nvgBeginPath(args.vg);
                     nvgCircle(args.vg, x, Y(ampAt(i)), 1.6f);
-                    nvgFillColor(args.vg, nvgRGBA(0xc0, 0xff, 0xd8, 0xdd));
+                    nvgFillColor(args.vg, atlas::rgba(0xc0, 0xff, 0xd8, 0xdd));
                     nvgFill(args.vg);
                 }
             }
 
             std::shared_ptr<Font> font = APP->window->loadFont(asset::system("res/fonts/DejaVuSans.ttf"));
-            if (font) {
+if (font) {
                 nvgFontFaceId(args.vg, font->handle);
                 nvgFontSize(args.vg, mm2px(3.2f));
                 nvgTextLetterSpacing(args.vg, mm2px(0.4f));
-                nvgFillColor(args.vg, nvgRGBA(0x9a, 0xff, 0xb8, 0xcc));
+                nvgFillColor(args.vg, atlas::muted());
                 nvgTextAlign(args.vg, NVG_ALIGN_LEFT | NVG_ALIGN_TOP);
-                nvgText(args.vg, mm2px(2.6f), mm2px(2.2f), "GENDYN", NULL);
                 nvgTextLetterSpacing(args.vg, 0.f);
 
                 char buf[16];
                 std::snprintf(buf, sizeof(buf), "N=%d", N);
                 nvgFontSize(args.vg, mm2px(2.3f));
-                nvgFillColor(args.vg, nvgRGBA(0x60, 0xb0, 0x88, 0xaa));
+                nvgFillColor(args.vg, atlas::muted());
                 nvgTextAlign(args.vg, NVG_ALIGN_RIGHT | NVG_ALIGN_BOTTOM);
                 nvgText(args.vg, W - mm2px(2.4f), Hh - mm2px(1.8f), buf, NULL);
             }
@@ -752,20 +741,20 @@ struct GENDYScope : Widget {
 struct GENDYNLabels : widget::Widget {
 
     void draw(const DrawArgs& args) override {
-        std::shared_ptr<Font> font = APP->window->loadFont(asset::system("res/fonts/Nunito-Bold.ttf"));
+        std::shared_ptr<Font> font = atlas::labelFont();
         if (!font) return;
 
         nvgSave(args.vg);
         nvgFontFaceId(args.vg, font->handle);
         nvgTextAlign(args.vg, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
 
-        const NVGcolor dim    = nvgRGB(0xe6, 0xe6, 0xf2);  // near-white for low-vision legibility (~13:1)
-        const NVGcolor outclr = nvgRGB(0xf4, 0xf4, 0xfe);
+        const NVGcolor dim    = atlas::text();  // Theme-aware label contrast.
+        const NVGcolor outclr = atlas::text();
 
         auto lbl = [&](float x, float y, float sz, NVGcolor col, const char* s) {
             nvgFontSize(args.vg, mm2px(sz * 1.72f));   // Nunito Bold, sized up for legibility
             nvgFillColor(args.vg, col);
-            nvgText(args.vg, mm2px(x), mm2px(y), s, nullptr);
+            atlas::labelText(args.vg, mm2px(x), mm2px(y), s);
         };
 
         // Top control row labels (knobs at y=54)
@@ -794,13 +783,15 @@ struct GENDYWidget : ModuleWidget {
 
     GENDYWidget(GENDYN* module) {
         setModule(module);
-        setPanel(createPanel(asset::plugin(pluginInstance, "res/GENDYN.svg")));
+        setPanel(createPanel(asset::plugin(pluginInstance, "res/GENDYN.svg"),
+                             asset::plugin(pluginInstance, "res/dark/GENDYN.svg")));
+        atlas::addCaption(this, "GENDYN");
         addPanelLabels<GENDYNLabels>(this);
 
-        addChild(createWidget<ScrewSilver>(mm2px(Vec(1.0f,   1.0f))));
-        addChild(createWidget<ScrewSilver>(mm2px(Vec(54.96f, 1.0f))));
-        addChild(createWidget<ScrewSilver>(mm2px(Vec(1.0f,   122.0f))));
-        addChild(createWidget<ScrewSilver>(mm2px(Vec(54.96f, 122.0f))));
+        addChild(createWidget<ThemedScrew>(mm2px(Vec(1.0f,   1.0f))));
+        addChild(createWidget<ThemedScrew>(mm2px(Vec(54.96f, 1.0f))));
+        addChild(createWidget<ThemedScrew>(mm2px(Vec(1.0f,   122.0f))));
+        addChild(createWidget<ThemedScrew>(mm2px(Vec(54.96f, 122.0f))));
 
         // Morphing-polygon scope across the top.
         GENDYScope* scope = new GENDYScope();
@@ -810,11 +801,11 @@ struct GENDYWidget : ModuleWidget {
         addChild(scope);
 
         // Top control row (y=54): N | FREQ | LOCK | DIST | PERSIST
-        addParam(createParamCentered<RoundBlackSnapKnob>(mm2px(Vec( 8.0f, 54.f)), module, GENDYN::N_PARAM));
-        addParam(createParamCentered<RoundBlackKnob>(    mm2px(Vec(20.5f, 54.f)), module, GENDYN::B_DUR_CENTER_PARAM));
+        addParam(createParamCentered<atlas::SnapKnob>(mm2px(Vec( 8.0f, 54.f)), module, GENDYN::N_PARAM));
+        addParam(createParamCentered<atlas::Knob>(    mm2px(Vec(20.5f, 54.f)), module, GENDYN::B_DUR_CENTER_PARAM));
         addParam(createParamCentered<CKSS>(              mm2px(Vec(30.5f, 54.f)), module, GENDYN::LOCK_PARAM));
-        addParam(createParamCentered<RoundBlackSnapKnob>(mm2px(Vec(41.0f, 54.f)), module, GENDYN::DISTRIBUTION_PARAM));
-        addParam(createParamCentered<RoundBlackKnob>(    mm2px(Vec(53.0f, 54.f)), module, GENDYN::PERSIST_PARAM));
+        addParam(createParamCentered<atlas::SnapKnob>(mm2px(Vec(41.0f, 54.f)), module, GENDYN::DISTRIBUTION_PARAM));
+        addParam(createParamCentered<atlas::Knob>(    mm2px(Vec(53.0f, 54.f)), module, GENDYN::PERSIST_PARAM));
 
         // CV channel strips (knob y=74 / attenuverter y=86 / jack y=96)
         struct Strip { float x; int knob, att, in; };
@@ -825,23 +816,25 @@ struct GENDYWidget : ModuleWidget {
             {53.46f, GENDYN::B_DUR_WIDTH_PARAM,GENDYN::B_DUR_ATT_PARAM,     GENDYN::B_DUR_INPUT},
         };
         for (const Strip& s : strips) {
-            addParam(createParamCentered<RoundBlackKnob>(mm2px(Vec(s.x, 74.f)), module, s.knob));
-            addParam(createParamCentered<Trimpot>(       mm2px(Vec(s.x, 86.f)), module, s.att));
-            addInput(createInputCentered<PJ301MPort>(    mm2px(Vec(s.x, 96.f)), module, s.in));
+            addParam(createParamCentered<atlas::Knob>(mm2px(Vec(s.x, 74.f)), module, s.knob));
+            addParam(createParamCentered<atlas::Trim>(       mm2px(Vec(s.x, 86.f)), module, s.att));
+            addInput(createInputCentered<atlas::Port>(    mm2px(Vec(s.x, 96.f)), module, s.in));
         }
 
         // Outputs (y=112): OUT | TRIG | FREQ
-        addOutput(createOutputCentered<PJ301MPort>(mm2px(Vec(15.0f, 112.f)), module, GENDYN::AUDIO_OUTPUT));
-        addOutput(createOutputCentered<PJ301MPort>(mm2px(Vec(30.5f, 112.f)), module, GENDYN::CYCLE_TRIG_OUTPUT));
-        addOutput(createOutputCentered<PJ301MPort>(mm2px(Vec(46.0f, 112.f)), module, GENDYN::FREQ_CV_OUTPUT));
+        addOutput(createOutputCentered<atlas::Port>(mm2px(Vec(15.0f, 112.f)), module, GENDYN::AUDIO_OUTPUT));
+        addOutput(createOutputCentered<atlas::Port>(mm2px(Vec(30.5f, 112.f)), module, GENDYN::CYCLE_TRIG_OUTPUT));
+        addOutput(createOutputCentered<atlas::Port>(mm2px(Vec(46.0f, 112.f)), module, GENDYN::FREQ_CV_OUTPUT));
     }
 
     void appendContextMenu(Menu* menu) override {
         GENDYN* m = dynamic_cast<GENDYN*>(module);
         if (!m) return;
         menu->addChild(new MenuSeparator);
-        menu->addChild(createIndexPtrSubmenuItem("Initial waveform",
-            {"Sine", "Triangle", "Saw", "Square", "Random"}, &m->initShape));
+        menu->addChild(createIndexSubmenuItem("Initial waveform",
+            {"Sine", "Triangle", "Saw", "Square", "Random"},
+            [m]() { return m->initShape.load(std::memory_order_relaxed); },
+            [m](size_t index) { m->initShape.store(static_cast<int>(index), std::memory_order_relaxed); }));
         menu->addChild(createMenuItem("Re-seed waveform", "",
             [m]() { m->reseedPending = true; }));
     }

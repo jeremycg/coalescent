@@ -54,6 +54,10 @@ inline bool isFinite(double value) {
         != UINT64_C(0x7ff0000000000000);
 }
 
+inline float finiteOr(float value, float fallback = 0.f) {
+    return isFinite(value) ? value : fallback;
+}
+
 // Pitch sanitizers distinguish NaN (neutral) from infinity (saturate by sign).
 // Compare the sign-stripped representation with positive infinity so the test
 // remains valid when the compiler assumes floating-point values are finite.

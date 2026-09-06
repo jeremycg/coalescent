@@ -1,5 +1,50 @@
 # Changelog
 
+## 2.4.0
+
+### Design
+
+- **Signal Atlas**: all eleven modules now have light and charcoal panels that
+  follow Rack's **View > Use dark panels if available** preference. Colored name
+  bands, integrated plots, graduated knobs, and quieter jack hardware share one
+  component system. Module widths, control positions, parameter IDs, and saved
+  patch formats are unchanged.
+- Plot inks and status labels adapt to the panel theme. Greek-letter and event
+  arrow captions render without missing-glyph boxes.
+- README and manual screenshots now show the new panels, with dark counterparts
+  and a repeatable real-gallery capture workflow.
+
+### Performance and reliability
+
+- **Axon/Soma** skip building unnecessary fast-cycle display guides while still
+  observing crossings and capturing each selected cycle at full resolution.
+  Slow cycles and long bursts retain continuous capture. At default pitch,
+  16 voices, and x4 anti-aliasing, development benchmarks measured roughly
+  **17% less processing time for Axon and 15% for Soma**. These are measured
+  configurations, not universal savings; GUI drawing is excluded. The UI also
+  caches path arc lengths instead of rebuilding them every frame.
+- **Haptik** evaluates lattice coefficients only when the lattice advances,
+  avoiding that work between Slow-mode updates and while frozen. Scanning,
+  trigger handling, and the existing random-drive sequence are preserved.
+- **GENDYN, Axon, and Soma** publish context-menu settings atomically between
+  the UI and audio threads. Shared finite-value and output-smoothing helpers
+  consolidate existing behavior without changing their mappings.
+
+### Verification and documentation
+
+- Expanded tests cover concurrent display snapshots, cached path sampling,
+  live sample-rate changes across 32-192 kHz, and concurrent menu changes.
+  A production-wrapper benchmark compares scheduled and continuous capture
+  in one executable and requires matching audio-output hashes.
+- Real Rack widget captures verify light/dark/light switching, control bounds
+  and counts, and unchanged saved module state. Both panel asset sets are
+  checked against the modules' HP dimensions.
+- Updated CPU notes explain capture scheduling, Haptik's skipped work, and
+  the cost of driving Islands' external STEP input at audio rates.
+- CI checks that release tags match the manifest version. Intel macOS builds
+  use `macos-15-intel` and remain best-effort; the other three platforms gate
+  releases.
+
 ## 2.3.0
 
 ### New modules

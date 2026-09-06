@@ -140,6 +140,10 @@ rings forever) or EXCITE = Continuous.
   are not guaranteed to repeat the same future random sequence.
 - **FREEZE** holds the shape completely: while frozen, TRIG and excitation are
   ignored so plucking can't alter the held waveform (the scan keeps reading it).
+- Evolution, coupling, and damping coefficients are evaluated only on lattice
+  update samples. Slow mode skips that work between updates, and Freeze skips it
+  completely. Audio-rate scanning, trigger tracking, and the existing random
+  drive sequence are unchanged.
 - Excitations are zero-mean, so a pluck adds shape but no DC step — no click/thump
   through the output DC-blocker on each trigger.
 - Stability has two parts. The **homogeneous** system is unconditionally stable

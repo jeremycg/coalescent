@@ -16,6 +16,7 @@ Plugin* pluginInstance = nullptr;
 
 // Compile the production Rack wrapper into this focused integration harness.
 #include "../../src/Lineages.cpp"
+#include "rack_lifecycle_checks.hpp"
 
 namespace {
 
@@ -516,6 +517,7 @@ void testExactRoundTripAndNextNew() {
 
 int main() {
     rack::random::init();
+    coalescent_test::checkLiveSampleRates<Lineages>("Lineages");
     testNewResetAndDirtyState();
     testContextInitialize();
     testDisplaySnapshot();

@@ -89,11 +89,26 @@ from V/OCT or TRIG), and voices **keep their state** when the channel count drop
 and rises — silent voices resume rather than restarting from rest (gate SYNC if
 you want each note clean).
 
-The integrator dominates CPU: per voice, `oversample × K` RK4 substeps per sample
+The integrator dominates high-pitch CPU: per voice, `oversample × K` RK4 substeps per sample
 (`K` 2…64, rising with requested pitch), so the worst case scales as **voices ×
 oversample × substeps**. At the ceiling, additional pitch CV increases neither
 the model speed nor `K`. Soma is a touch heavier than Axon — Hindmarsh–Rose is a
 three-variable system vs FHN's two.
+
+Marker filters and crossing detection run at the oversampled state rate even
+off screen, but fast cycles need not all become guides. Between publications,
+capture skips complete cycles until another guide is due; a selected cycle
+retains every oversampled observation, including narrow tails. The previous
+cycle's duration keeps long bursts capturing continuously. A rate change can
+delay a new guide until another complete cycle, but never creates a partial
+path. Discontinuities and stale-path expiry remain active while capture is idle.
+
+At default pitch and 16 voices / ×4, the same-executable capture benchmark
+measured about 11.2% of one core with continuous capture versus 9.5% scheduled
+on the development i5-9600K at 48 kHz (roughly 15% less total processing time).
+These diagnostics exclude GUI drawing and vary with the host and compiler;
+long bursts intentionally retain their full capture cost. The UI separately
+caches arc lengths until its adopted path or display dimensions change.
 
 | Voices | Anti-aliasing | Cost |
 | --- | --- | --- |

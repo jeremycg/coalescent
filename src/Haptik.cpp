@@ -260,36 +260,8 @@ struct Haptik : Module {
             publishSaveFrame(N);               // seeded/restored lattice is immediately saveable
         }
 
-        // ── macros → physics ──
-        // RATE_PARAM stores log2(Hz); CV adds in the log domain, att·CV_DEPTH scaled.
-        float rateLog = params[RATE_PARAM].getValue()
-                      + inputs[RATE_INPUT].getVoltage() * params[RATE_ATT_PARAM].getValue() * CV_DEPTH;
-        // Guard approxExp2's internal float->int shift against a non-finite/absurd CV.
-        rateLog = coalescent::isFinite(rateLog) ? clamp(rateLog, -30.f, 30.f) : 0.f;
-        bool  slow = params[MODE_PARAM].getValue() > 0.5f;
-        int   D    = slow ? SLOW_DIV : 1;   // lattice steps every D samples
-
-        float fEvo = clamp(dsp::approxExp2_taylor5(rateLog),
-                           coalescent::haptik::kEvolutionMinHz,
-                           coalescent::haptik::kEvolutionMaxHz);
-        // Effective timestep is D samples. In Fast mode (D=1) this is the original
-        // behaviour: kCtr stays tiny so RATE is subtle. In Slow mode the D factor
-        // makes RATE/centering meaningful; the clamp keeps per-update ω_max < 2.
-        float kCtr = coalescent::haptik::centeringCoefficient(fEvo, D, fs);
-
-        // Coupling clamped hard at 0.9 keeps the *homogeneous* system stable
-        // (ω_max = sqrt(kCtr + 4·kSpr) < 2 for symplectic Euler) — do not raise.
-        // Forced/lossless boundedness is handled separately by the STATE_MAX clamp.
-        float kSpr = clamp(params[COUPLE_PARAM].getValue()
-                         + inputs[COUPLE_INPUT].getVoltage() * params[COUPLE_ATT_PARAM].getValue() * CV_DEPTH,
-                         0.f, coalescent::haptik::kCouplingMax);
-
-        float damp = clamp(params[DAMP_PARAM].getValue()
-                         + inputs[DAMP_INPUT].getVoltage() * params[DAMP_ATT_PARAM].getValue() * CV_DEPTH,
-                         0.f, 1.f);
-        float gamma = dsp::approxExp2_taylor5(
-            coalescent::haptik::dampingExp2Argument(damp, D, fs));   // velocity multiplier ≤ 1; D-scaled so
-                                                                // wall-clock decay is divider-independent
+        bool slow = params[MODE_PARAM].getValue() > 0.5f;
+        int D = slow ? SLOW_DIV : 1;
 
         float amt = clamp(params[INJECT_PARAM].getValue()
                         + inputs[INJECT_INPUT].getVoltage() * params[INJECT_ATT_PARAM].getValue() * CV_DEPTH,
@@ -345,6 +317,35 @@ struct Haptik : Module {
         // and keeps yPrev so the readout can interpolate between frames (no stepping).
         bool stepNow = coalescent::haptik::shouldStep(freeze, slow, divCounter);
         if (stepNow) {
+            // Map dynamics controls only when their coefficients will be used.
+            // RATE stores log2(Hz); CV adds in the log domain.
+            float rateLog = params[RATE_PARAM].getValue()
+                          + inputs[RATE_INPUT].getVoltage() * params[RATE_ATT_PARAM].getValue() * CV_DEPTH;
+            // Guard approxExp2's internal float->int shift against a non-finite/absurd CV.
+            rateLog = coalescent::isFinite(rateLog) ? clamp(rateLog, -30.f, 30.f) : 0.f;
+
+            float fEvo = clamp(dsp::approxExp2_taylor5(rateLog),
+                               coalescent::haptik::kEvolutionMinHz,
+                               coalescent::haptik::kEvolutionMaxHz);
+            // Effective timestep is D samples. In Fast mode (D=1) this is the original
+            // behaviour: kCtr stays tiny so RATE is subtle. In Slow mode the D factor
+            // makes RATE/centering meaningful; the clamp keeps per-update ω_max < 2.
+            float kCtr = coalescent::haptik::centeringCoefficient(fEvo, D, fs);
+
+            // Coupling clamped hard at 0.9 keeps the *homogeneous* system stable
+            // (ω_max = sqrt(kCtr + 4·kSpr) < 2 for symplectic Euler) — do not raise.
+            // Forced/lossless boundedness is handled separately by the STATE_MAX clamp.
+            float kSpr = clamp(params[COUPLE_PARAM].getValue()
+                             + inputs[COUPLE_INPUT].getVoltage() * params[COUPLE_ATT_PARAM].getValue() * CV_DEPTH,
+                             0.f, coalescent::haptik::kCouplingMax);
+
+            float damp = clamp(params[DAMP_PARAM].getValue()
+                             + inputs[DAMP_INPUT].getVoltage() * params[DAMP_ATT_PARAM].getValue() * CV_DEPTH,
+                             0.f, 1.f);
+            float gamma = dsp::approxExp2_taylor5(
+                coalescent::haptik::dampingExp2Argument(damp, D, fs));   // velocity multiplier ≤ 1; D-scaled so
+                                                                    // wall-clock decay is divider-independent
+
             if (slow) std::copy(y, y + N, yPrev);   // snapshot pre-step for inter-frame lerp
 
             // Velocity pass. Interior masses need no index wrap; the two ring-seam
@@ -458,18 +459,6 @@ struct RingDisplay : Widget {
         return 0.6f * std::sin(2.f * (float)M_PI * 3.f * i / N);
     }
 
-    void draw(const DrawArgs& args) override {
-        // Screen background + bezel (base, non-illuminated layer).
-        nvgBeginPath(args.vg);
-        nvgRoundedRect(args.vg, 0, 0, box.size.x, box.size.y, mm2px(2.f));
-        nvgFillColor(args.vg, nvgRGB(0x07, 0x07, 0x12));
-        nvgFill(args.vg);
-        nvgStrokeColor(args.vg, nvgRGB(0x2b, 0x2b, 0x4d));
-        nvgStrokeWidth(args.vg, 1.2f);
-        nvgStroke(args.vg);
-        Widget::draw(args);
-    }
-
     void drawLayer(const DrawArgs& args, int layer) override {
         if (layer == 1) {
             const float cx = box.size.x * 0.5f, cy = box.size.y * 0.5f;
@@ -522,7 +511,7 @@ struct RingDisplay : Widget {
             for (float fr : {0.4f, 0.7f, 1.0f}) {
                 nvgBeginPath(args.vg);
                 nvgCircle(args.vg, cx, cy, R * fr);
-                nvgStrokeColor(args.vg, nvgRGBA(0x40, 0x70, 0x90, fr == 1.0f ? 0x66 : 0x2c));
+                nvgStrokeColor(args.vg, atlas::rgba(0x40, 0x70, 0x90, fr == 1.0f ? 0x66 : 0x2c));
                 nvgStrokeWidth(args.vg, 1.f);
                 nvgStroke(args.vg);
             }
@@ -532,7 +521,7 @@ struct RingDisplay : Widget {
                 nvgBeginPath(args.vg);
                 nvgMoveTo(args.vg, cx, cy);
                 nvgLineTo(args.vg, cx + R * std::cos(th), cy + R * std::sin(th));
-                nvgStrokeColor(args.vg, nvgRGBA(0x30, 0x50, 0x70, 0x22));
+                nvgStrokeColor(args.vg, atlas::rgba(0x30, 0x50, 0x70, 0x22));
                 nvgStrokeWidth(args.vg, 0.75f);
                 nvgStroke(args.vg);
             }
@@ -545,12 +534,12 @@ struct RingDisplay : Widget {
                 if (i == 0) nvgMoveTo(args.vg, px, py); else nvgLineTo(args.vg, px, py);
             }
             nvgClosePath(args.vg);
-            nvgFillColor(args.vg, nvgRGBA(0x40, 0xc0, 0xff, (int)(0x22 * ringAlpha)));
+            nvgFillColor(args.vg, atlas::rgba(0x40, 0xc0, 0xff, (int)(0x22 * ringAlpha)));
             nvgFill(args.vg);
-            nvgStrokeColor(args.vg, nvgRGBA(0x55, 0xc8, 0xff, (int)(0x40 * ringAlpha)));
+            nvgStrokeColor(args.vg, atlas::rgba(0x55, 0xc8, 0xff, (int)(0x40 * ringAlpha)));
             nvgStrokeWidth(args.vg, 3.5f);
             nvgStroke(args.vg);
-            nvgStrokeColor(args.vg, nvgRGBA(0x9a, 0xe4, 0xff, (int)(0xff * ringAlpha)));
+            nvgStrokeColor(args.vg, atlas::rgba(0x9a, 0xe4, 0xff, (int)(0xff * ringAlpha)));
             nvgStrokeWidth(args.vg, 1.3f);
             nvgStroke(args.vg);
 
@@ -560,7 +549,7 @@ struct RingDisplay : Widget {
                     float th = ang((float)i), r = radiusAt(i);
                     nvgBeginPath(args.vg);
                     nvgCircle(args.vg, cx + r * std::cos(th), cy + r * std::sin(th), 1.3f);
-                    nvgFillColor(args.vg, nvgRGBA(0xc0, 0xee, 0xff, (int)(0xdd * ringAlpha)));
+                    nvgFillColor(args.vg, atlas::rgba(0xc0, 0xee, 0xff, (int)(0xdd * ringAlpha)));
                     nvgFill(args.vg);
                 }
 
@@ -570,9 +559,9 @@ struct RingDisplay : Widget {
                 float th = ang((float)drv), r = radiusAt(drv);
                 float px = cx + r * std::cos(th), py = cy + r * std::sin(th);
                 nvgBeginPath(args.vg); nvgCircle(args.vg, px, py, 4.f);
-                nvgFillColor(args.vg, nvgRGBA(0xff, 0x9b, 0x3a, 0x55)); nvgFill(args.vg);
+                nvgFillColor(args.vg, atlas::rgba(0xff, 0x9b, 0x3a, 0x55)); nvgFill(args.vg);
                 nvgBeginPath(args.vg); nvgCircle(args.vg, px, py, 2.f);
-                nvgFillColor(args.vg, nvgRGB(0xff, 0xb0, 0x55)); nvgFill(args.vg);
+                nvgFillColor(args.vg, atlas::rgb(0xff, 0xb0, 0x55)); nvgFill(args.vg);
             }
 
             // Scan read-head: a single illustrative dot sweeping ~0.5 Hz (NOT the true
@@ -588,38 +577,37 @@ struct RingDisplay : Widget {
             float sx = cx + r * std::cos(th), sy = cy + r * std::sin(th);
             nvgBeginPath(args.vg);
             nvgMoveTo(args.vg, cx, cy); nvgLineTo(args.vg, sx, sy);
-            nvgStrokeColor(args.vg, nvgRGBA(0xff, 0xee, 0x88, 0x40));
+            nvgStrokeColor(args.vg, atlas::rgba(0xff, 0xee, 0x88, 0x40));
             nvgStrokeWidth(args.vg, 1.f); nvgStroke(args.vg);
             nvgBeginPath(args.vg); nvgCircle(args.vg, sx, sy, 4.f);
-            nvgFillColor(args.vg, nvgRGBA(0xff, 0xee, 0x88, 0x55)); nvgFill(args.vg);
+            nvgFillColor(args.vg, atlas::rgba(0xff, 0xee, 0x88, 0x55)); nvgFill(args.vg);
             nvgBeginPath(args.vg); nvgCircle(args.vg, sx, sy, 2.2f);
-            nvgFillColor(args.vg, nvgRGB(0xff, 0xf2, 0xa0)); nvgFill(args.vg);
+            nvgFillColor(args.vg, atlas::rgb(0xff, 0xf2, 0xa0)); nvgFill(args.vg);
 
             // Centre dot.
             nvgBeginPath(args.vg); nvgCircle(args.vg, cx, cy, 1.3f);
-            nvgFillColor(args.vg, nvgRGBA(0x88, 0xcc, 0xff, 0x90)); nvgFill(args.vg);
+            nvgFillColor(args.vg, atlas::rgba(0x88, 0xcc, 0xff, 0x90)); nvgFill(args.vg);
 
             // Screen text: title (top-left), RUN/FREEZE status (top-right), N (bottom-left).
             std::shared_ptr<Font> font = APP->window->loadFont(asset::system("res/fonts/DejaVuSans.ttf"));
-            if (font) {
+if (font) {
                 nvgFontFaceId(args.vg, font->handle);
                 nvgFontSize(args.vg, mm2px(3.4f));
-                nvgTextLetterSpacing(args.vg, mm2px(0.5f));
-                nvgFillColor(args.vg, nvgRGBA(0x9a, 0xb0, 0xff, 0xcc));
+                nvgTextLetterSpacing(args.vg, 0.f);
+                nvgFillColor(args.vg, atlas::muted());
                 nvgTextAlign(args.vg, NVG_ALIGN_LEFT | NVG_ALIGN_TOP);
-                nvgText(args.vg, mm2px(3.f), mm2px(2.6f), "HAPTIK", NULL);
                 nvgTextLetterSpacing(args.vg, 0.f);
 
                 nvgFontSize(args.vg, mm2px(2.4f));
                 nvgTextAlign(args.vg, NVG_ALIGN_RIGHT | NVG_ALIGN_TOP);
-                if (freeze) { nvgFillColor(args.vg, nvgRGB(0x6a, 0xb0, 0xff)); }
-                else        { nvgFillColor(args.vg, nvgRGBA(0x6a, 0xd0, 0x8a, 0xcc)); }
+                if (freeze) { nvgFillColor(args.vg, atlas::muted()); }
+                else        { nvgFillColor(args.vg, atlas::muted()); }
                 nvgText(args.vg, box.size.x - mm2px(3.f), mm2px(2.9f), freeze ? "FREEZE" : "RUN", NULL);
 
                 char buf[16];
                 std::snprintf(buf, sizeof(buf), "N=%d", N);
                 nvgFontSize(args.vg, mm2px(2.3f));
-                nvgFillColor(args.vg, nvgRGBA(0x60, 0x80, 0xb0, 0xaa));
+                nvgFillColor(args.vg, atlas::muted());
                 nvgTextAlign(args.vg, NVG_ALIGN_LEFT | NVG_ALIGN_BOTTOM);
                 nvgText(args.vg, mm2px(3.f), box.size.y - mm2px(2.6f), buf, NULL);
             }
@@ -634,20 +622,20 @@ struct RingDisplay : Widget {
 struct HaptikLabels : widget::Widget {
 
     void draw(const DrawArgs& args) override {
-        std::shared_ptr<Font> font = APP->window->loadFont(asset::system("res/fonts/Nunito-Bold.ttf"));
+        std::shared_ptr<Font> font = atlas::labelFont();
         if (!font) return;
 
         nvgSave(args.vg);
         nvgFontFaceId(args.vg, font->handle);
         nvgTextAlign(args.vg, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
 
-        const NVGcolor dim    = nvgRGB(0xe6, 0xe6, 0xf2);  // near-white for low-vision legibility (~13:1)
-        const NVGcolor outclr = nvgRGB(0xf4, 0xf4, 0xfe);
+        const NVGcolor dim    = atlas::text();  // Theme-aware label contrast.
+        const NVGcolor outclr = atlas::text();
 
         auto lbl = [&](float x, float y, float sz, NVGcolor col, const char* s) {
             nvgFontSize(args.vg, mm2px(sz * 1.72f));   // Nunito Bold, sized up for legibility
             nvgFillColor(args.vg, col);
-            nvgText(args.vg, mm2px(x), mm2px(y), s, nullptr);
+            atlas::labelText(args.vg, mm2px(x), mm2px(y), s);
         };
 
         // Voice row labels (below each knob/switch at y=64)
@@ -679,13 +667,15 @@ struct HaptikWidget : ModuleWidget {
 
     HaptikWidget(Haptik* module) {
         setModule(module);
-        setPanel(createPanel(asset::plugin(pluginInstance, "res/Haptik.svg")));
+        setPanel(createPanel(asset::plugin(pluginInstance, "res/Haptik.svg"),
+                             asset::plugin(pluginInstance, "res/dark/Haptik.svg")));
+        atlas::addCaption(this, "HAPTIK");
         addPanelLabels<HaptikLabels>(this);
 
-        addChild(createWidget<ScrewSilver>(mm2px(Vec(1.0f,   1.0f))));
-        addChild(createWidget<ScrewSilver>(mm2px(Vec(85.42f, 1.0f))));
-        addChild(createWidget<ScrewSilver>(mm2px(Vec(1.0f,   122.0f))));
-        addChild(createWidget<ScrewSilver>(mm2px(Vec(85.42f, 122.0f))));
+        addChild(createWidget<ThemedScrew>(mm2px(Vec(1.0f,   1.0f))));
+        addChild(createWidget<ThemedScrew>(mm2px(Vec(85.42f, 1.0f))));
+        addChild(createWidget<ThemedScrew>(mm2px(Vec(1.0f,   122.0f))));
+        addChild(createWidget<ThemedScrew>(mm2px(Vec(85.42f, 122.0f))));
 
         // Ring visualizer — big scope screen across the top
         RingDisplay* ring = new RingDisplay();
@@ -695,10 +685,10 @@ struct HaptikWidget : ModuleWidget {
         addChild(ring);
 
         // Voice row (y=64): N | PITCH | EXCITE | DRIVER | FREEZE | MODE
-        addParam(createParamCentered<RoundBlackSnapKnob>(mm2px(Vec(11.f, 64.f)), module, Haptik::N_PARAM));
-        addParam(createParamCentered<RoundBlackKnob>(    mm2px(Vec(26.f, 64.f)), module, Haptik::PITCH_PARAM));
-        addParam(createParamCentered<RoundBlackSnapKnob>(mm2px(Vec(41.f, 64.f)), module, Haptik::EXCITE_PARAM));
-        addParam(createParamCentered<RoundBlackKnob>(    mm2px(Vec(56.f, 64.f)), module, Haptik::DRIVER_PARAM));
+        addParam(createParamCentered<atlas::SnapKnob>(mm2px(Vec(11.f, 64.f)), module, Haptik::N_PARAM));
+        addParam(createParamCentered<atlas::Knob>(    mm2px(Vec(26.f, 64.f)), module, Haptik::PITCH_PARAM));
+        addParam(createParamCentered<atlas::SnapKnob>(mm2px(Vec(41.f, 64.f)), module, Haptik::EXCITE_PARAM));
+        addParam(createParamCentered<atlas::Knob>(    mm2px(Vec(56.f, 64.f)), module, Haptik::DRIVER_PARAM));
         addParam(createParamCentered<CKSS>(              mm2px(Vec(70.f, 64.f)), module, Haptik::FREEZE_PARAM));
         addParam(createParamCentered<CKSS>(              mm2px(Vec(81.f, 64.f)), module, Haptik::MODE_PARAM));
 
@@ -711,17 +701,17 @@ struct HaptikWidget : ModuleWidget {
             {70.f, Haptik::INJECT_PARAM, Haptik::INJECT_ATT_PARAM, Haptik::INJECT_INPUT},
         };
         for (const Strip& s : strips) {
-            addParam(createParamCentered<RoundBlackKnob>(mm2px(Vec(s.x, 82.f)), module, s.knob));
-            addParam(createParamCentered<Trimpot>(       mm2px(Vec(s.x, 93.f)), module, s.att));
-            addInput(createInputCentered<PJ301MPort>(    mm2px(Vec(s.x, 102.f)), module, s.in));
+            addParam(createParamCentered<atlas::Knob>(mm2px(Vec(s.x, 82.f)), module, s.knob));
+            addParam(createParamCentered<atlas::Trim>(       mm2px(Vec(s.x, 93.f)), module, s.att));
+            addInput(createInputCentered<atlas::Port>(    mm2px(Vec(s.x, 102.f)), module, s.in));
         }
 
         // I/O row (y=113): V/OCT | TRIG | EXT  ...  OUT | MOTION
-        addInput(createInputCentered<PJ301MPort>(  mm2px(Vec(13.f, 113.f)), module, Haptik::VOCT_INPUT));
-        addInput(createInputCentered<PJ301MPort>(  mm2px(Vec(27.f, 113.f)), module, Haptik::TRIG_INPUT));
-        addInput(createInputCentered<PJ301MPort>(  mm2px(Vec(41.f, 113.f)), module, Haptik::EXT_INPUT));
-        addOutput(createOutputCentered<PJ301MPort>(mm2px(Vec(64.f, 113.f)), module, Haptik::OUT_OUTPUT));
-        addOutput(createOutputCentered<PJ301MPort>(mm2px(Vec(78.f, 113.f)), module, Haptik::MOTION_OUTPUT));
+        addInput(createInputCentered<atlas::Port>(  mm2px(Vec(13.f, 113.f)), module, Haptik::VOCT_INPUT));
+        addInput(createInputCentered<atlas::Port>(  mm2px(Vec(27.f, 113.f)), module, Haptik::TRIG_INPUT));
+        addInput(createInputCentered<atlas::Port>(  mm2px(Vec(41.f, 113.f)), module, Haptik::EXT_INPUT));
+        addOutput(createOutputCentered<atlas::Port>(mm2px(Vec(64.f, 113.f)), module, Haptik::OUT_OUTPUT));
+        addOutput(createOutputCentered<atlas::Port>(mm2px(Vec(78.f, 113.f)), module, Haptik::MOTION_OUTPUT));
     }
 };
 

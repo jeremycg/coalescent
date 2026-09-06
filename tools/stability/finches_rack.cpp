@@ -15,6 +15,7 @@ using namespace rack;
 Plugin* pluginInstance = nullptr;
 
 #include "../../src/Finches.cpp"
+#include "rack_lifecycle_checks.hpp"
 
 namespace {
 
@@ -186,6 +187,7 @@ void testResetTickConvention() {
 
 int main() {
     rack::random::init();
+    coalescent_test::checkLiveSampleRates<Finches>("Finches");
     testCompleteAndLegacyPersistence();
     testContextInitializeAndFiniteOutputs();
     testResetTickConvention();

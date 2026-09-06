@@ -13,6 +13,7 @@
 #include <cstring>
 #include <limits>
 #include <vector>
+#include <thread>
 
 using namespace rack;
 
@@ -49,6 +50,7 @@ Plugin* pluginInstance = nullptr;
 #include "../../src/Bunnies.cpp"
 #include "../../src/Foxes.cpp"
 #include "../../src/Archipelago.cpp"
+#include "rack_lifecycle_checks.hpp"
 
 namespace {
 
@@ -687,11 +689,112 @@ void testArchipelago() {
 
 } // namespace
 
+template <typename T>
+void testScheduledNeuronPath(const char* name, float pitch, float current) {
+    T module;
+    module.params[T::PITCH_PARAM].setValue(pitch);
+    module.params[T::CURRENT_PARAM].setValue(current);
+    connectOutputs(module, T::OUTPUTS_LEN);
+    int commits = 0, captureSamples = 0;
+    for (int i = 0; i < 240000; ++i) {
+        module.process(processArgs(i));
+        captureSamples += module.orbitPath[0].isCapturing() ? 1 : 0;
+        if (module.orbitCommitClock[0] == 0 && module.orbitPath[0].hasPath()) {
+            ++commits;
+            require(module.orbitPath[0].pathSize() >= 3, name, "published a partial path");
+            for (int j = 0; j < module.orbitPath[0].pathSize(); ++j) {
+                const auto& point = module.orbitPath[0].path()[j];
+                require(finiteFloat(point.x) && finiteFloat(point.y), name,
+                        "non-finite completed guide");
+            }
+        }
+    }
+    require(commits > 1 && commits <= 226, name, "guide stopped or exceeded publication budget");
+    if (pitch == 0.f)
+        require(captureSamples < 160000, name, "ordinary pitch failed to idle between captures");
+    std::printf("%s guide pitch=%g current=%g: %d complete paths, %.1f%% capturing PASS\n",
+        name, pitch, current, commits, 100.f * captureSamples / 240000.f);
+}
+
+void testHaptikSkippedCoefficients() {
+    Haptik reference, modulated;
+    Haptik* modules[] = {&reference, &modulated};
+    for (Haptik* module : modules) {
+        connectOutputs(*module, Haptik::OUTPUTS_LEN);
+        module->params[Haptik::MODE_PARAM].setValue(1.f);
+        module->params[Haptik::EXCITE_PARAM].setValue(0.f);
+        module->process(processArgs());
+    }
+    for (int i = 0; i < 4096; ++i) {
+        const bool frozen = i >= 1024 && i < 2048;
+        reference.params[Haptik::FREEZE_PARAM].setValue(frozen ? 1.f : 0.f);
+        modulated.params[Haptik::FREEZE_PARAM].setValue(frozen ? 1.f : 0.f);
+        const bool update = coalescent::haptik::shouldStep(frozen, true, reference.divCounter);
+        const int ids[] = {Haptik::RATE_PARAM, Haptik::COUPLE_PARAM, Haptik::DAMP_PARAM};
+        for (int id : ids) {
+            modulated.params[id].setValue(update ? reference.params[id].getValue()
+                : modulated.paramQuantities[id]->getMaxValue());
+        }
+        reference.process(processArgs(i + 1));
+        modulated.process(processArgs(i + 1));
+        require(std::memcmp(reference.y, modulated.y, sizeof(reference.y)) == 0 &&
+                std::memcmp(reference.v, modulated.v, sizeof(reference.v)) == 0 &&
+                sameFloat(reference.outputs[Haptik::OUT_OUTPUT].getVoltage(),
+                          modulated.outputs[Haptik::OUT_OUTPUT].getVoltage()),
+                "Haptik", "unused coefficient changes affected Slow/Freeze playback");
+    }
+    std::puts("Haptik Slow/Freeze skipped coefficients: exact state/audio PASS");
+}
+
+template <typename T>
+void testConcurrentMenu(T& module, std::atomic<int>& setting, int choices, const char* name) {
+    std::atomic<bool> start{false};
+    std::thread ui([&]() {
+        while (!start.load(std::memory_order_acquire))
+            std::this_thread::yield();
+        for (int i = 0; i < 20000; ++i) {
+            setting.store(i % choices, std::memory_order_relaxed);
+            std::this_thread::yield();
+        }
+    });
+    start.store(true, std::memory_order_release);
+    processFiniteSamples(module, static_cast<int>(module.outputs.size()), name, 20000);
+    ui.join();
+    setting.store(choices - 1, std::memory_order_relaxed);
+    module.process(processArgs());
+    std::printf("%s concurrent menu changes: PASS\n", name);
+}
+
 int main() {
     rack::random::init();
+    GENDYN gendynMenu;
+    Axon axonMenu;
+    Soma somaMenu;
+    connectOutputs(gendynMenu, GENDYN::OUTPUTS_LEN);
+    connectOutputs(axonMenu, Axon::OUTPUTS_LEN);
+    connectOutputs(somaMenu, Soma::OUTPUTS_LEN);
+    testConcurrentMenu(gendynMenu, gendynMenu.initShape, 5, "GENDYN");
+    testConcurrentMenu(axonMenu, axonMenu.oversampleMode, 4, "Axon");
+    testConcurrentMenu(somaMenu, somaMenu.oversampleMode, 4, "Soma");
+    require(gendynMenu.lastInitShape == 4 && axonMenu.lastOs == 8 && somaMenu.lastOs == 8,
+            "menus", "final requested setting was not applied");
+    coalescent_test::checkLiveSampleRates<GENDYN>("GENDYN");
+    coalescent_test::checkLiveSampleRates<Haptik>("Haptik");
+    coalescent_test::checkLiveSampleRates<Axon>("Axon");
+    coalescent_test::checkLiveSampleRates<Soma>("Soma");
+    coalescent_test::checkLiveSampleRates<Operon>("Operon");
+    coalescent_test::checkLiveSampleRates<Bunnies>("Bunnies");
+    coalescent_test::checkLiveSampleRates<Foxes>("Foxes");
+    coalescent_test::checkLiveSampleRates<Archipelago>("Archipelago");
     testGendyn();
     testHaptik();
+    testHaptikSkippedCoefficients();
     testNeurons();
+    testScheduledNeuronPath<Axon>("Axon", 0.f, 0.6f);
+    testScheduledNeuronPath<Axon>("Axon", -4.f, 0.6f);
+    testScheduledNeuronPath<Soma>("Soma", 0.f, 2.f);
+    testScheduledNeuronPath<Soma>("Soma", -4.f, 2.f);
+    testScheduledNeuronPath<Soma>("Soma", -4.f, 3.25f);
     testOperon();
     testBunnies();
     testFoxes();

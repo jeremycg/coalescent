@@ -224,6 +224,13 @@ guarantee statistical independence.
   bounded amount of interpolation and trigger handling. On the development x86-64
   machine, 200 generations/s used about 0.35% of one core; the exact cost varies by
   CPU, compiler, and host settings.
+- The 200 generations/s ceiling applies only to the internal clock. Every STEP
+  rising edge advances another generation, and FOUNDER also performs sampling.
+  External audio-rate triggers can therefore be expensive, especially at high
+  SIZE. A production-wrapper benchmark at 48 kHz on the development i5-9600K
+  measured about 2% of one core with maximum SIZE and 1 kHz STEP, and 15% with
+  8 kHz STEP, excluding GUI rendering. Use musical-rate clocks when CPU headroom
+  matters; external events are not silently throttled.
 - The four islands have equal `N`, mutation, and selection. They differ only through
   stochastic history and founder events; there is no per-island environment knob.
 - Migration mixes probabilities before reproduction. Even at MIGRATE = 1, the four
